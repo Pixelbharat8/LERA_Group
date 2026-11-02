@@ -26,15 +26,52 @@ public class GamificationController {
     private final StudentPointsRepository studentPointsRepository;
     private final PointTransactionRepository pointTransactionRepository;
     private final AcademyAuthorizationService authz;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
+    /**
+     * A StudentPoints row carries only studentId, so the leaderboard rendered a bare UUID in the
+     * "Student" column. Resolve the names in one query — the same treatment StudentPointsController
+     * already gives its own leaderboard; this sibling endpoint (used by the gamification page) just
+     * never got it.
+     */
+    private List<Map<String, Object>> withStudentNames(List<StudentPoints> rows) {
+        if (rows.isEmpty()) return List.of();
+        List<UUID> ids = rows.stream().map(StudentPoints::getStudentId)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        Map<UUID, String> names = new java.util.HashMap<>();
+        if (!ids.isEmpty()) {
+            String ph = ids.stream().map(x -> "?").collect(java.util.stream.Collectors.joining(","));
+            jdbcTemplate.query("SELECT id, fullname FROM students WHERE id IN (" + ph + ")",
+                    (java.sql.ResultSet rs) -> {
+                        names.put(rs.getObject("id", UUID.class), rs.getString("fullname"));
+                    }, ids.toArray());
+        }
+        List<Map<String, Object>> out = new java.util.ArrayList<>();
+        for (StudentPoints r : rows) {
+            Map<String, Object> m = new java.util.LinkedHashMap<>();
+            m.put("id", r.getId());
+            m.put("studentId", r.getStudentId());
+            m.put("studentName", names.get(r.getStudentId()));
+            m.put("centerId", r.getCenterId());
+            m.put("totalPoints", r.getTotalPoints());
+            m.put("currentLevel", r.getCurrentLevel());
+            m.put("currentStreak", r.getCurrentStreak());
+            m.put("longestStreak", r.getLongestStreak());
+            m.put("badgesEarned", r.getBadgesEarned());
+            m.put("lastActivityDate", r.getLastActivityDate());
+            out.add(m);
+        }
+        return out;
+    }
 
     @GetMapping("/leaderboard")
-    public ResponseEntity<List<StudentPoints>> getLeaderboard() {
-        return ResponseEntity.ok(studentPointsRepository.findTopStudents());
+    public ResponseEntity<List<Map<String, Object>>> getLeaderboard() {
+        return ResponseEntity.ok(withStudentNames(studentPointsRepository.findTopStudents()));
     }
-    
+
     @GetMapping("/leaderboard/center/{centerId}")
-    public ResponseEntity<List<StudentPoints>> getLeaderboardByCenter(@PathVariable UUID centerId) {
-        return ResponseEntity.ok(studentPointsRepository.findTopStudentsByCenter(centerId));
+    public ResponseEntity<List<Map<String, Object>>> getLeaderboardByCenter(@PathVariable UUID centerId) {
+        return ResponseEntity.ok(withStudentNames(studentPointsRepository.findTopStudentsByCenter(centerId)));
     }
     
     @GetMapping("/student/{studentId}")
