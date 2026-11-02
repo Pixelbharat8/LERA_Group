@@ -142,8 +142,24 @@ export default function TeacherProfilePage() {
   const fetchProfile = async () => {
     try {
       const data = await apiFetch(`/api/teachers/${teacherId}`);
-      setProfile(data.data || data);
-      setEditData(data.data || data);
+      const teacher = data.data || data;
+      // /api/teachers carries no name — the teacher's name/email live on the linked user record
+      // (identity serializes it as `fullname`). Resolve it so the header isn't blank.
+      let resolved = { ...teacher };
+      if (teacher?.userId) {
+        const user = (await apiFetch(`/api/users/${teacher.userId}`).catch(() => null)) as any;
+        if (user) {
+          resolved = {
+            ...teacher,
+            fullName: user.fullname || user.fullnameVi || user.fullName || user.name || teacher.displayName || "",
+            email: user.email || teacher.email || "",
+            phone: user.phone || teacher.phone || "",
+          };
+        }
+      }
+      if (!resolved.fullName) resolved.fullName = teacher.displayName || teacher.teacherCode || "";
+      setProfile(resolved);
+      setEditData(resolved);
     } catch (error) {
       console.error("Error fetching profile:", error);
     }

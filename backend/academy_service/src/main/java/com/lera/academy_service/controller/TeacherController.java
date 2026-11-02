@@ -33,6 +33,26 @@ public class TeacherController {
     private final StudentRepository studentRepository;
     private final AcademyAuthorizationService authz;
     private final IdentityClient identityClient;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
+    /**
+     * A teacher's real name lives on the linked USER record (identity's {@code users.fullname});
+     * the Teacher entity's own {@code displayName} is usually null. Resolve the user's name first,
+     * falling back to displayName. academy and identity share the DB (same pattern as
+     * ClassController / ParentProfileController).
+     */
+    private String resolveTeacherName(Teacher t) {
+        String name = null;
+        if (t.getUserId() != null) {
+            try {
+                name = jdbcTemplate.queryForObject(
+                        "SELECT fullname FROM users WHERE id = ?", String.class, t.getUserId());
+            } catch (org.springframework.dao.EmptyResultDataAccessException ignored) {
+                // no user row — fall back to displayName below
+            }
+        }
+        return (name != null && !name.isBlank()) ? name : t.getDisplayName();
+    }
 
     @GetMapping("/me")
     @PreAuthorize("hasAnyRole('TEACHER','TEACHING_ASSISTANT','TA','SUPER_ADMIN','CHAIRMAN','CEO','DIRECTOR','CENTER_MANAGER','CENTER_ADMIN','ACADEMIC_MANAGER','STAFF')")
@@ -85,7 +105,7 @@ public class TeacherController {
                     Map<String, Object> e = new LinkedHashMap<>();
                     e.put("id", t.getId());
                     e.put("userId", t.getUserId());
-                    e.put("fullname", t.getDisplayName());
+                    e.put("fullname", resolveTeacherName(t));
                     e.put("displayNameVi", t.getDisplayNameVi());
                     e.put("photoUrl", t.getPhotoUrl());
                     return ResponseEntity.ok(e);

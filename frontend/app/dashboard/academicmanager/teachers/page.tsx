@@ -82,14 +82,15 @@ export default function AcademicManagerTeachersPage() {
               const user = await apiFetch(`/api/users/${teacher.userId}`);
               return {
                 ...teacher,
-                fullName: user.fullName || user.name || "",
-                email: user.email || ""
+                // identity serializes the name as `fullname`, not `fullName`
+                fullName: user.fullname || user.fullnameVi || user.fullName || user.name || teacher.displayName || "",
+                email: user.email || teacher.email || ""
               };
             } catch {
               return teacher;
             }
           }
-          return teacher;
+          return { ...teacher, fullName: teacher.displayName || "" };
         })
       );
       

@@ -32,8 +32,11 @@ type ClassRoom = {
 
 type Teacher = {
   id: string;
+  userId?: string;
   fullname?: string;
   name?: string;
+  displayName?: string;
+  teacherCode?: string;
   email?: string;
 };
 
@@ -104,10 +107,20 @@ export default function ClassroomsPage() {
         apiFetch(enrollmentsUrl).catch(() => []),
       ]);
 
-      // /api/teachers already returns only teachers (each with fullname = displayName). The old
-      // roleName/role filter matched NOTHING (Teacher entity has no roleName) → empty teacher
-      // dropdowns (could not assign a teacher) and every class showed "Not Assigned".
-      const teachersArr = Array.isArray(teachersData) ? teachersData : [];
+      // /api/teachers carries no name — a teacher's name lives on the linked user record, which the
+      // identity service serializes as `fullname`. Resolving it here is what keeps the class cards
+      // and the assign-teacher dropdown from showing blank / "Not Assigned" for teachers that ARE
+      // assigned (the Teacher entity's own `displayName` is usually null).
+      const rawTeachers = Array.isArray(teachersData) ? teachersData : [];
+      const teachersArr = await Promise.all(
+        rawTeachers.map(async (t: any) => {
+          if (t.userId) {
+            const u = (await apiFetch(`/api/users/${t.userId}`).catch(() => null)) as any;
+            if (u) return { ...t, fullname: u.fullname || u.fullnameVi || t.displayName || "" };
+          }
+          return { ...t, fullname: t.displayName || "" };
+        })
+      );
       setTeachers(teachersArr);
       
       const centersArr = Array.isArray(centersData) ? centersData : [];
@@ -130,8 +143,12 @@ export default function ClassroomsPage() {
         
         return {
           ...c,
-          teacherName: teacher?.fullname || teacher?.name || "Not Assigned",
-          assistantTeacherName: assistant?.fullname || assistant?.name || "-",
+          teacherName: c.teacherId
+            ? (teacher?.fullname || teacher?.displayName || teacher?.teacherCode || "Unknown")
+            : "Not Assigned",
+          assistantTeacherName: c.assistantTeacherId
+            ? (assistant?.fullname || assistant?.displayName || assistant?.teacherCode || "Unknown")
+            : "-",
           centerName: center?.name || "N/A",
           programName: program?.programName || program?.name || "N/A",
           studentCount: studentsInClass.length,
@@ -607,7 +624,7 @@ export default function ClassroomsPage() {
                     className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
                   >
                     <option value="">Select Teacher</option>
-                    {teachers.map(t => <option key={t.id} value={t.id}>{t.fullname || t.name}</option>)}
+                    {teachers.map(t => <option key={t.id} value={t.id}>{t.fullname || t.displayName || t.teacherCode}</option>)}
                   </select>
                 </div>
                 <div>
@@ -618,7 +635,7 @@ export default function ClassroomsPage() {
                     className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
                   >
                     <option value="">Select Assistant</option>
-                    {teachers.map(t => <option key={t.id} value={t.id}>{t.fullname || t.name}</option>)}
+                    {teachers.map(t => <option key={t.id} value={t.id}>{t.fullname || t.displayName || t.teacherCode}</option>)}
                   </select>
                 </div>
               </div>

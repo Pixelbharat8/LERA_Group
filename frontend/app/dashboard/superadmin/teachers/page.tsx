@@ -68,7 +68,7 @@ export default function SuperAdminTeachersPage() {
               const user = await apiFetch(`/api/users/${teacher.userId}`);
               return {
                 ...teacher,
-                fullname: user.fullName || user.name || teacher.teacherCode || "",
+                fullname: user.fullname || user.fullnameVi || user.fullName || user.name || teacher.teacherCode || "",
                 email: user.email || "",
                 phone: user.phone || user.phoneNumber || ""
               };

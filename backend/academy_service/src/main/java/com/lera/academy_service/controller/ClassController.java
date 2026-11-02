@@ -47,7 +47,13 @@ public class ClassController {
         Map<UUID, String> teacherNames = new java.util.HashMap<>();
         if (!teacherIds.isEmpty()) {
             String ph = teacherIds.stream().map(x -> "?").collect(java.util.stream.Collectors.joining(","));
-            jdbcTemplate.query("SELECT id, display_name FROM teachers WHERE id IN (" + ph + ")",
+            // A teacher's name lives on their linked USER record (teachers.display_name is usually
+            // null); resolve it from users.fullname, falling back to display_name. academy and
+            // identity share the DB, so the join is safe (same pattern as ParentProfileController).
+            jdbcTemplate.query(
+                    "SELECT t.id, COALESCE(u.fullname, t.display_name) AS display_name "
+                            + "FROM teachers t LEFT JOIN users u ON u.id = t.user_id "
+                            + "WHERE t.id IN (" + ph + ")",
                     (java.sql.ResultSet rs) -> {
                         teacherNames.put(rs.getObject("id", UUID.class), rs.getString("display_name"));
                     }, teacherIds.toArray());

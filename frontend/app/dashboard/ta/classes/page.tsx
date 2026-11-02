@@ -48,7 +48,9 @@ export default function TAClassesPage() {
       await Promise.all(
         teacherIds.map(async (tid) => {
           try {
-            const t = (await apiFetch(`/api/teachers/${tid}`)) as {
+            // /contact resolves the teacher's real name (from the linked user); the bare
+            // /api/teachers/{id} carries no name.
+            const t = (await apiFetch(`/api/teachers/${tid}/contact`)) as {
               fullname?: string;
               name?: string;
             };

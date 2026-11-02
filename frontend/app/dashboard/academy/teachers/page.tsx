@@ -36,7 +36,8 @@ interface Teacher {
 
 interface User {
   id: string;
-  fullName: string;
+  fullname: string;
+  fullnameVi?: string;
   email: string;
 }
 
@@ -106,22 +107,24 @@ export default function TeachersPage() {
       const data = await apiFetch(url);
       const teachersList = Array.isArray(data) ? data : [];
       
-      // Fetch user details for each teacher to get names
+      // Fetch user details for each teacher to get names. The identity service serializes the
+      // name as `fullname` (not `fullName`/`name`), so reading the wrong casing left every row
+      // blank ("-"); keep the other spellings as fallbacks. Teachers with no linked user fall
+      // back to the teacher's own displayName.
       const teachersWithNames = await Promise.all(
         teachersList.map(async (teacher: Teacher) => {
+          let fullName = teacher.displayName || "";
+          let email = teacher.email || "";
           if (teacher.userId) {
             try {
               const user = await apiFetch(`/api/users/${teacher.userId}`);
-              return {
-                ...teacher,
-                fullName: user.fullName || user.name || "",
-                email: user.email || ""
-              };
+              fullName = user.fullname || user.fullName || user.fullnameVi || user.name || fullName;
+              email = user.email || email;
             } catch {
-              return teacher;
+              // keep the displayName/teacher fallbacks
             }
           }
-          return teacher;
+          return { ...teacher, fullName, email };
         })
       );
       
