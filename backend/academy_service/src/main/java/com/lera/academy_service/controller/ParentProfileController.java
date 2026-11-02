@@ -98,13 +98,25 @@ public class ParentProfileController {
         return out;
     }
     
-    /** Current user's parent profile (JWT {@code user_id} → {@link ParentProfile}). */
+    /**
+     * Current user's parent profile (JWT {@code user_id} → {@link ParentProfile}).
+     *
+     * A parent user often has no ParentProfile row: the profile holds only optional extras
+     * (occupation, company, notes), while the parent↔child link lives in {@code student_parents}
+     * keyed on the USER id. When no row exists we return a minimal profile carrying just the
+     * userId rather than 404 — the parent panel resolves everything else from that id, and the
+     * old 404 was pure console/network noise on every parent page load (two requests each).
+     */
     @GetMapping({"/self", "/me"})
     public ResponseEntity<ParentProfile> getParentSelf() {
         return CurrentUser.id()
-                .flatMap(parentProfileRepository::findByUserId)
+                .map(uid -> parentProfileRepository.findByUserId(uid).orElseGet(() -> {
+                    ParentProfile p = new ParentProfile();
+                    p.setUserId(uid);
+                    return p;
+                }))
                 .map(ResponseEntity::ok)
-                .orElse(ResponseEntity.notFound().build());
+                .orElse(ResponseEntity.status(HttpStatus.UNAUTHORIZED).build());
     }
 
     @GetMapping
