@@ -22,8 +22,10 @@ interface SportMatch {
   awayTeamName?: string;
   matchDate?: string;
   venue?: string;
-  homeScore?: number;
-  awayScore?: number;
+  // Entity columns are home_team_score / away_team_score; the old homeScore/awayScore read (and the
+  // form that wrote them) matched no field, so scores never displayed and never persisted.
+  homeTeamScore?: number;
+  awayTeamScore?: number;
   status?: string;
   tournamentId?: string;
 }
@@ -58,9 +60,13 @@ interface TrainingSession {
   id: string;
   teamId?: string;
   teamName?: string;
+  // NOTE: the backend SportTrainingSession entity has no facility column (only a free-text `venue`),
+  // so facilityName/facilityId can never resolve here — the Facility column is a known gap pending a
+  // schema decision. The date column, however, was simply read under the wrong key: the entity
+  // returns `sessionDate`, not `date`.
   facilityId?: string;
   facilityName?: string;
-  date?: string;
+  sessionDate?: string;
   startTime?: string;
   endTime?: string;
   notes?: string;
@@ -111,12 +117,24 @@ export default function SportsManagement() {
 
       // apiFetch returns PARSED data (not a Response) — normalise directly.
       const list = (res: any): any[] => Array.isArray(res) ? res : (res?.data || res?.content || []);
-      setTeams(list(teamsRes));
-      setMatches(list(matchesRes));
+      const teamsList = list(teamsRes);
+      setTeams(teamsList);
       setFacilities(list(facilitiesRes));
       setEquipment(list(equipRes));
       setSportTypes(list(typesRes));
-      setTrainingSessions(list(sessionsRes));
+
+      // Match and training rows carry only team UUIDs. Resolve them to names from the teams we just
+      // fetched (same client-side join the finance pages use) so the tables show names, not UUIDs.
+      const teamName = new Map<string, string>(teamsList.map((x: any) => [x.id, x.name]));
+      setMatches(list(matchesRes).map((m: any) => ({
+        ...m,
+        homeTeamName: m.homeTeamName || teamName.get(m.homeTeamId),
+        awayTeamName: m.awayTeamName || teamName.get(m.awayTeamId),
+      })));
+      setTrainingSessions(list(sessionsRes).map((s: any) => ({
+        ...s,
+        teamName: s.teamName || teamName.get(s.teamId),
+      })));
     } catch (e) {
       console.error("Failed to fetch sports data:", e);
     } finally {
@@ -266,7 +284,7 @@ export default function SportsManagement() {
               <td className="p-3">{match.awayTeamName || match.awayTeamId || "-"}</td>
               <td className="p-3">{match.matchDate ? new Date(match.matchDate).toLocaleDateString() : "-"}</td>
               <td className="p-3">{match.venue || "-"}</td>
-              <td className="p-3">{match.homeScore != null && match.awayScore != null ? `${match.homeScore} - ${match.awayScore}` : "-"}</td>
+              <td className="p-3">{match.homeTeamScore != null && match.awayTeamScore != null ? `${match.homeTeamScore} - ${match.awayTeamScore}` : "-"}</td>
               <td className="p-3">
                 <span className={`px-2 py-1 rounded-full text-xs ${
                   match.status === "COMPLETED" ? "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400" :
@@ -444,7 +462,7 @@ export default function SportsManagement() {
             <tr key={session.id} className="border-b border-gray-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/50">
               <td className="p-3 font-medium">{session.teamName || session.teamId || "-"}</td>
               <td className="p-3">{session.facilityName || session.facilityId || "-"}</td>
-              <td className="p-3">{session.date ? new Date(session.date).toLocaleDateString() : "-"}</td>
+              <td className="p-3">{session.sessionDate ? new Date(session.sessionDate).toLocaleDateString() : "-"}</td>
               <td className="p-3">{session.startTime && session.endTime ? `${session.startTime} - ${session.endTime}` : session.startTime || "-"}</td>
               <td className="p-3">
                 <span className={`px-2 py-1 rounded-full text-xs ${
@@ -538,11 +556,11 @@ export default function SportsManagement() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-3">
                 <label className="block text-sm font-medium">{t("Home Score", "Điểm đội nhà")}</label>
-                <input type="number" value={formData.homeScore ?? ""} onChange={(e) => setFormData({ ...formData, homeScore: parseInt(e.target.value) || 0 })} className="w-full p-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600" />
+                <input type="number" value={formData.homeTeamScore ?? ""} onChange={(e) => setFormData({ ...formData, homeTeamScore: parseInt(e.target.value) || 0 })} className="w-full p-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600" />
               </div>
               <div className="space-y-3">
                 <label className="block text-sm font-medium">{t("Away Score", "Điểm đội khách")}</label>
-                <input type="number" value={formData.awayScore ?? ""} onChange={(e) => setFormData({ ...formData, awayScore: parseInt(e.target.value) || 0 })} className="w-full p-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600" />
+                <input type="number" value={formData.awayTeamScore ?? ""} onChange={(e) => setFormData({ ...formData, awayTeamScore: parseInt(e.target.value) || 0 })} className="w-full p-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600" />
               </div>
             </div>
             <div className="space-y-3">
@@ -675,7 +693,7 @@ export default function SportsManagement() {
             </div>
             <div className="space-y-3">
               <label className="block text-sm font-medium">{t("Date", "Ngày")}</label>
-              <input type="date" value={formData.date || ""} onChange={(e) => setFormData({ ...formData, date: e.target.value })} className="w-full p-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600" />
+              <input type="date" value={formData.sessionDate || ""} onChange={(e) => setFormData({ ...formData, sessionDate: e.target.value })} className="w-full p-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600" />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-3">
