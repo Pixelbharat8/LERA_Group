@@ -17,7 +17,9 @@ interface User {
   fullname: string;
   roleName: string;
   departmentName?: string;
-  employeeCode?: string;
+  // UserDTO has no employeeCode; the payslip used it and always printed N/A. jobTitle is the real,
+  // populated field we show in its place.
+  jobTitle?: string;
 }
 
 interface PayrollRecord {
@@ -306,8 +308,8 @@ export default function PayrollPage() {
                 <div class="value">${esc(selectedUser?.departmentName || 'N/A')}</div>
               </div>
               <div class="info-item">
-                <div class="label">Employee Code</div>
-                <div class="value">${esc(selectedUser?.employeeCode || 'N/A')}</div>
+                <div class="label">Job Title</div>
+                <div class="value">${esc(selectedUser?.jobTitle || 'N/A')}</div>
               </div>
               <div class="info-item">
                 <div class="label">Status</div>
@@ -652,7 +654,7 @@ export default function PayrollPage() {
                 <h3 className="font-semibold text-gray-700 mb-2">Employee Details</h3>
                 <p><span className="text-gray-500">Name:</span> {selectedUser?.fullname}</p>
                 <p><span className="text-gray-500">Department:</span> {selectedUser?.departmentName || 'N/A'}</p>
-                <p><span className="text-gray-500">Employee Code:</span> {selectedUser?.employeeCode || 'N/A'}</p>
+                <p><span className="text-gray-500">Job Title:</span> {selectedUser?.jobTitle || 'N/A'}</p>
               </div>
 
               {(() => {
