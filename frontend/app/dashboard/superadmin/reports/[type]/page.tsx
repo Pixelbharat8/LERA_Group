@@ -42,7 +42,9 @@ const REPORT_CONFIG: Record<string, { title: string; icon: string; apiPath: stri
     icon: "📝",
     apiPath: "/api/students",
     columns: [
-      { key: "fullName", label: "Student" },
+      // Student entity exposes `fullname` (one word); `fullName` matched no field and `getCellValue`'s
+      // snake_case fallback (`full_name`) does not exist either, so the Student column rendered "—".
+      { key: "fullname", label: "Student" },
       { key: "className", label: "Class" },
       { key: "avgScore", label: "Avg Score" },
       { key: "grade", label: "Grade" },
@@ -66,7 +68,7 @@ const REPORT_CONFIG: Record<string, { title: string; icon: string; apiPath: stri
     icon: "✅",
     apiPath: "/api/exams",
     columns: [
-      { key: "examName", label: "Exam" },
+      { key: "name", label: "Exam" },
       { key: "className", label: "Class" },
       { key: "totalStudents", label: "Students" },
       { key: "avgScore", label: "Avg Score" },
@@ -78,9 +80,11 @@ const REPORT_CONFIG: Record<string, { title: string; icon: string; apiPath: stri
     icon: "👨‍💼",
     apiPath: "/api/users?role=STAFF",
     columns: [
-      { key: "fullName", label: "Name" },
-      { key: "department", label: "Department" },
-      { key: "role", label: "Role" },
+      // UserDTO fields are fullname / departmentName / roleName — the old fullName/department/role
+      // keys matched nothing, so Name, Department and Role all rendered "—".
+      { key: "fullname", label: "Name" },
+      { key: "departmentName", label: "Department" },
+      { key: "roleName", label: "Role" },
       { key: "joinDate", label: "Joined" },
       { key: "status", label: "Status" },
     ],
