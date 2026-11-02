@@ -19,7 +19,7 @@ class ChatWsUrlTest {
     // wsUrl reads only the request, so the injected collaborators are irrelevant here and
     // passing nulls keeps the test honest about what the method actually touches.
     private final ChatController controller =
-            new ChatController(null, null, null, null, null);
+            new ChatController(null, null, null, null, null, null);
 
     @SuppressWarnings("unchecked")
     private String url(MockHttpServletRequest req) {

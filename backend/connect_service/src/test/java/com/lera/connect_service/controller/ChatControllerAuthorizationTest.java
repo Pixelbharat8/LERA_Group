@@ -47,6 +47,9 @@ class ChatControllerAuthorizationTest {
     @Mock
     private ChatRealtimePublisher chatRealtimePublisher;
 
+    @Mock
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
     private ChatController controller;
 
     private final UUID convId = UUID.fromString("cccccccc-cccc-cccc-cccc-cccccccccccc");
@@ -58,7 +61,7 @@ class ChatControllerAuthorizationTest {
     void setUp() {
         ChatAuthorizationService chatAuth = new ChatAuthorizationService(conversationRepository, chatMessageRepository, chatGroupRepository);
         controller = new ChatController(
-                chatMessageRepository, conversationRepository, chatAuth, chatRealtimePublisher, restTemplate);
+                chatMessageRepository, conversationRepository, chatAuth, chatRealtimePublisher, restTemplate, jdbcTemplate);
     }
 
     private Conversation directConv() {

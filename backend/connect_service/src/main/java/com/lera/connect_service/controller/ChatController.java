@@ -38,6 +38,7 @@ public class ChatController {
     private final ChatAuthorizationService chatAuth;
     private final ChatRealtimePublisher chatRealtimePublisher;
     private final RestTemplate restTemplate;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     @Value("${identity.service.url:http://localhost:8081}")
     private String identityServiceUrl;
@@ -54,30 +55,34 @@ public class ChatController {
             return userNameCache.get(userId);
         }
 
+        // Resolve the name straight from the shared `users` table. The previous implementation
+        // called identity's GET /api/users/{id} over HTTP with no Authorization header, so the
+        // request was rejected (401) and EVERY conversation fell back to "User <id-prefix>".
+        // connect shares the same DB, so a direct read is both correct and auth-free (same
+        // pattern academy uses to resolve names across the shared schema).
         try {
-            String url = identityServiceUrl + "/api/users/" + userId;
-            @SuppressWarnings("unchecked")
-            Map<String, Object> user = restTemplate.getForObject(url, Map.class);
-            if (user != null) {
-                String fullname = (String) user.get("fullname");
-                String name = (String) user.get("name");
-                String email = (String) user.get("email");
-                String roleName = (String) user.get("roleName");
+            Map<String, Object> row = jdbcTemplate.queryForMap(
+                    "SELECT u.fullname, u.email, "
+                            + "(SELECT r.name FROM roles r WHERE r.id = u.role_id) AS role_name "
+                            + "FROM users u WHERE u.id = ?::uuid", userId);
+            String fullname = (String) row.get("fullname");
+            String email = (String) row.get("email");
+            String roleName = (String) row.get("role_name");
 
-                String displayName = fullname != null && !fullname.isEmpty() ? fullname :
-                                    name != null && !name.isEmpty() ? name :
-                                    email != null ? email.split("@")[0] : "User";
+            String displayName = fullname != null && !fullname.isEmpty() ? fullname :
+                                 email != null ? email.split("@")[0] : "User";
 
-                // Add role to name for clarity
-                if (roleName != null && !roleName.isEmpty()) {
-                    displayName = displayName + " (" + roleName + ")";
-                }
-
-                userNameCache.put(userId, displayName);
-                return displayName;
+            // Add role to name for clarity (preserves the prior display format).
+            if (roleName != null && !roleName.isEmpty()) {
+                displayName = displayName + " (" + roleName + ")";
             }
+
+            userNameCache.put(userId, displayName);
+            return displayName;
+        } catch (org.springframework.dao.EmptyResultDataAccessException e) {
+            // no such user — fall through to the id fallback
         } catch (Exception e) {
-            // Failed to fetch user, use fallback
+            // unexpected (e.g. malformed id) — fall through to the id fallback
         }
 
         return "User " + userId.substring(0, Math.min(8, userId.length()));
