@@ -40,7 +40,15 @@ public class Enrollment {
     @Column(length = 20)
     @Builder.Default
     private String status = "ACTIVE";
-    
+
+    // Payment state for this enrollment (PENDING / PAID / PARTIAL / OVERDUE). The admin UI has
+    // always shown and toggled this, but the field never existed on the entity, so the GET
+    // returned nothing ("N/A") and the toggling PUT silently dropped it. columnDefinition gives
+    // a DB-level default so rows inserted by raw SQL (seed) also come up PENDING, not NULL.
+    @Column(name = "payment_status", length = 20, columnDefinition = "varchar(20) default 'PENDING'")
+    @Builder.Default
+    private String paymentStatus = "PENDING";
+
     @Column(columnDefinition = "TEXT")
     private String notes;
     

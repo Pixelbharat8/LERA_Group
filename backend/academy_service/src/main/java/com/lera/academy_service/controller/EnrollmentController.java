@@ -115,6 +115,7 @@ public class EnrollmentController {
         return enrollmentRepository.findById(id).map(enrollment -> {
             authz.assertCanViewClassRoster(enrollment.getClassId());
             if (enrollmentDetails.getStatus() != null) enrollment.setStatus(enrollmentDetails.getStatus());
+            if (enrollmentDetails.getPaymentStatus() != null) enrollment.setPaymentStatus(enrollmentDetails.getPaymentStatus());
             if (enrollmentDetails.getEndDate() != null) enrollment.setEndDate(enrollmentDetails.getEndDate());
 
             return ResponseEntity.ok(enrollmentRepository.save(enrollment));
