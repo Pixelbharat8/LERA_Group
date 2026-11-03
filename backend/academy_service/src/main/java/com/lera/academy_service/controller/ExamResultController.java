@@ -35,6 +35,19 @@ public class ExamResultController {
     private final StudentRepository studentRepository;
     private final AcademyAuthorizationService authz;
     private final ExamResultService examResultService;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
+    /** Resolve gradedBy user ids to names from the shared users table in one query (batched). */
+    private Map<UUID, String> resolveGraderNames(Collection<UUID> ids) {
+        List<UUID> distinct = ids.stream().filter(Objects::nonNull).distinct().toList();
+        Map<UUID, String> names = new HashMap<>();
+        if (distinct.isEmpty()) return names;
+        String ph = distinct.stream().map(x -> "?").collect(java.util.stream.Collectors.joining(","));
+        jdbcTemplate.query("SELECT id, fullname FROM users WHERE id IN (" + ph + ")",
+                (java.sql.ResultSet rs) -> names.put(rs.getObject("id", UUID.class), rs.getString("fullname")),
+                distinct.toArray());
+        return names;
+    }
 
     private String getStudentName(UUID studentId) {
         if (studentId == null) return "Unknown Student";
@@ -200,10 +213,12 @@ public class ExamResultController {
         Map<UUID, Exam> exams = examIds.isEmpty() ? Map.of()
                 : examRepository.findAllById(examIds).stream()
                     .collect(java.util.stream.Collectors.toMap(Exam::getId, x -> x, (a, b) -> a));
+        Map<UUID, String> graderNames = resolveGraderNames(
+                results.stream().map(ExamResult::getGradedBy).toList());
 
         List<Map<String, Object>> out = new ArrayList<>(results.size());
         for (ExamResult r : results) {
-            out.add(buildResultResponse(r, students, exams));
+            out.add(buildResultResponse(r, students, exams, graderNames));
         }
         return out;
     }
@@ -216,22 +231,32 @@ public class ExamResultController {
         Map<UUID, Exam> exam = result.getExamId() == null ? Map.of()
                 : examRepository.findById(result.getExamId())
                     .map(x -> Map.of(result.getExamId(), x)).orElse(Map.of());
-        return buildResultResponse(result, student, exam);
+        Map<UUID, String> graders = resolveGraderNames(
+                result.getGradedBy() == null ? List.of() : List.of(result.getGradedBy()));
+        return buildResultResponse(result, student, exam, graders);
     }
 
     private Map<String, Object> buildResultResponse(ExamResult result,
                                                    Map<UUID, Student> students,
-                                                   Map<UUID, Exam> exams) {
+                                                   Map<UUID, Exam> exams,
+                                                   Map<UUID, String> graderNames) {
         Map<String, Object> item = new HashMap<>();
         item.put("id", result.getId());
         item.put("examId", result.getExamId());
         item.put("studentId", result.getStudentId());
         item.put("score", result.getScore());
+        // maxScore and status ARE persisted (the grade form saves them) but were never read back, so
+        // scores rendered out of /100 and every graded row still showed a "PENDING" badge.
+        item.put("maxScore", result.getMaxScore());
+        item.put("status", result.getStatus());
         item.put("percentage", result.getPercentage());
         item.put("grade", result.getGrade());
         item.put("passed", result.getPassed());
         item.put("feedback", result.getFeedback());
         item.put("gradedBy", result.getGradedBy());
+        // gradedBy is a raw user id; resolve the grader's name so the student/parent grade cards show
+        // the teacher's name instead of the literal fallback "Teacher".
+        item.put("gradedByName", result.getGradedBy() == null ? null : graderNames.get(result.getGradedBy()));
         item.put("gradedAt", result.getGradedAt());
         item.put("createdAt", result.getCreatedAt());
         Student student = result.getStudentId() == null ? null : students.get(result.getStudentId());
