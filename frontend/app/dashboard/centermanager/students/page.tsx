@@ -11,7 +11,9 @@ interface Student {
   fullName?: string;
   email?: string;
   phone?: string;
-  level?: string;
+  // The Student entity's field is `grade`, not `level`; reading `level` left the column and the
+  // "Levels" stat empty.
+  grade?: string;
   status: string;
 }
 
@@ -87,7 +89,7 @@ export default function CenterManagerStudentsPage() {
         </div>
         <div className="bg-white p-4 rounded-lg shadow border-l-4 border-purple-500">
           <h3 className="text-gray-500 text-sm">Levels</h3>
-          <p className="text-2xl font-bold">{new Set(students.map(s => s.level).filter(Boolean)).size}</p>
+          <p className="text-2xl font-bold">{new Set(students.map(s => s.grade).filter(Boolean)).size}</p>
         </div>
         <div className="bg-white p-4 rounded-lg shadow border-l-4 border-orange-500">
           <h3 className="text-gray-500 text-sm">New This Month</h3>
@@ -124,7 +126,7 @@ export default function CenterManagerStudentsPage() {
                   <td className="px-6 py-4 whitespace-nowrap">{student.fullname || student.fullName || "-"}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-gray-500">{student.email || "-"}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-gray-500">{student.phone || "-"}</td>
-                  <td className="px-6 py-4 whitespace-nowrap text-gray-500">{student.level || "-"}</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-gray-500">{student.grade || "-"}</td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <span className={`px-2 py-1 text-xs rounded-full ${
                       student.status === "ACTIVE" ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"
