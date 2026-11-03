@@ -32,6 +32,13 @@ public class SportTrainingSession {
     @Column(name = "coach_id")
     private UUID coachId;
 
+    // The admin UI has always had a Facility dropdown that writes facilityId, but the entity had no
+    // such column, so Jackson silently dropped it on save and the Facility column always rendered "-".
+    // Nullable + Hibernate ddl-auto=update adds the column on boot; no Flyway migration needed because
+    // this table is Hibernate-managed (not defined in db/migration). Links to sport_facilities.id.
+    @Column(name = "facility_id")
+    private UUID facilityId;
+
     @Column(name = "session_date", nullable = false)
     private LocalDate sessionDate;
 

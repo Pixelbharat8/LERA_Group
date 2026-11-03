@@ -118,14 +118,16 @@ export default function SportsManagement() {
       // apiFetch returns PARSED data (not a Response) — normalise directly.
       const list = (res: any): any[] => Array.isArray(res) ? res : (res?.data || res?.content || []);
       const teamsList = list(teamsRes);
+      const facilitiesList = list(facilitiesRes);
       setTeams(teamsList);
-      setFacilities(list(facilitiesRes));
+      setFacilities(facilitiesList);
       setEquipment(list(equipRes));
       setSportTypes(list(typesRes));
 
-      // Match and training rows carry only team UUIDs. Resolve them to names from the teams we just
-      // fetched (same client-side join the finance pages use) so the tables show names, not UUIDs.
+      // Match and training rows carry only team/facility UUIDs. Resolve them to names from the lists
+      // we just fetched (same client-side join the finance pages use) so the tables show names.
       const teamName = new Map<string, string>(teamsList.map((x: any) => [x.id, x.name]));
+      const facilityName = new Map<string, string>(facilitiesList.map((x: any) => [x.id, x.name]));
       setMatches(list(matchesRes).map((m: any) => ({
         ...m,
         homeTeamName: m.homeTeamName || teamName.get(m.homeTeamId),
@@ -134,6 +136,7 @@ export default function SportsManagement() {
       setTrainingSessions(list(sessionsRes).map((s: any) => ({
         ...s,
         teamName: s.teamName || teamName.get(s.teamId),
+        facilityName: s.facilityName || facilityName.get(s.facilityId),
       })));
     } catch (e) {
       console.error("Failed to fetch sports data:", e);
