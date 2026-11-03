@@ -45,7 +45,7 @@ export default function DirectorCentersPage() {
         setCenters(data.map((c: any) => {
           const cid = String(c.id);
           const sCount = c.studentCount || studentList.filter((s: any) => String(s.centerId) === cid).length;
-          const stCount = c.staffCount || userList.filter((u: any) => String(u.centerId) === cid && ["TEACHER", "STAFF", "TA"].includes(u.role)).length;
+          const stCount = c.staffCount || userList.filter((u: any) => String(u.centerId) === cid && ["TEACHER", "STAFF", "TA"].includes(u.roleName)).length;
           const clCount = c.classCount || classList.filter((cl: any) => String(cl.centerId) === cid).length;
           const perf = sCount > 300 ? "excellent" : sCount > 150 ? "good" : sCount > 0 ? "average" : "needs_improvement";
           return {
@@ -54,7 +54,9 @@ export default function DirectorCentersPage() {
             address: c.address || c.location,
             phone: c.phone || c.phoneNumber,
             email: c.email,
-            manager: c.managerName || c.manager?.fullname,
+            // Center returns only managerId; resolve it to a name from the users we already fetched
+            // (there is no managerName/embedded manager on the payload).
+            manager: c.managerName || userList.find((u: any) => String(u.id) === String(c.managerId))?.fullname,
             studentCount: sCount,
             staffCount: stCount,
             classCount: clCount,
