@@ -13,6 +13,7 @@ interface Task {
   priority: "HIGH" | "MEDIUM" | "LOW";
   status: "PENDING" | "IN_PROGRESS" | "COMPLETED";
   assignedBy: string;
+  assignedByName?: string;
   classId?: string;
   className?: string;
 }
@@ -183,7 +184,7 @@ export default function TATasksPage() {
                     </div>
                     <div className="flex items-center gap-1">
                       <span>👤</span>
-                      <span>Assigned by: {task.assignedBy}</span>
+                      <span>Assigned by: {task.assignedByName || task.assignedBy}</span>
                     </div>
                     {task.className && (
                       <div className="flex items-center gap-1">

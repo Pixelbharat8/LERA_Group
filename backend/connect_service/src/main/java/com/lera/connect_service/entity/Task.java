@@ -29,6 +29,11 @@ public class Task {
     
     @Column(name = "assigned_by")
     private UUID assignedBy;
+
+    // Not persisted: assignedBy is a raw user id, but the TA tasks UI showed it verbatim
+    // ("Assigned by: 3fa85f64-…"). The controller resolves the name from the shared users table.
+    @Transient
+    private String assignedByName;
     
     @Column(name = "center_id")
     private UUID centerId;

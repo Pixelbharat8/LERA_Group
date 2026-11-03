@@ -24,7 +24,23 @@ import java.util.*;
 public class TaskController {
     
     private final TaskRepository taskRepository;
-    
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
+    /** Resolve each task's assignedBy user id to a name from the shared users table, in one query. */
+    private void enrichAssignedByNames(List<Task> tasks) {
+        List<UUID> ids = tasks.stream().map(Task::getAssignedBy)
+                .filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return;
+        String ph = ids.stream().map(x -> "?").collect(java.util.stream.Collectors.joining(","));
+        Map<UUID, String> names = new HashMap<>();
+        jdbcTemplate.query("SELECT id, fullname FROM users WHERE id IN (" + ph + ")",
+                (java.sql.ResultSet rs) -> names.put(rs.getObject("id", UUID.class), rs.getString("fullname")),
+                ids.toArray());
+        for (Task t : tasks) {
+            if (t.getAssignedBy() != null) t.setAssignedByName(names.get(t.getAssignedBy()));
+        }
+    }
+
     @GetMapping
     public ResponseEntity<List<Task>> getTasks(
             @RequestParam(required = false) UUID assigneeId,
@@ -59,7 +75,8 @@ public class TaskController {
         } else {
             tasks = taskRepository.findByAssigneeIdOrderByDueDateAsc(effectiveAssignee);
         }
-        
+
+        enrichAssignedByNames(tasks);
         return ResponseEntity.ok(tasks);
     }
     
@@ -70,6 +87,7 @@ public class TaskController {
         return taskRepository.findById(id)
                 .map(t -> {
                     ConnectSecurity.assertCanAccessTask(authUser, t);
+                    enrichAssignedByNames(List.of(t));
                     return ResponseEntity.ok(t);
                 })
                 .orElse(ResponseEntity.notFound().build());
