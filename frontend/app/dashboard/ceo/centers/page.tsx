@@ -57,7 +57,9 @@ export default function CEOCentersPage() {
             address: c.address || c.location || "",
             phone: c.phone || c.phoneNumber,
             email: c.email,
-            manager: c.managerName || c.manager?.fullname,
+            // Center returns only managerId (no managerName / nested manager); resolve it to a
+            // name from the users we already fetched, so the card shows the manager, not "TBD".
+            manager: c.managerName || userList.find((u: any) => String(u.id) === String(c.managerId))?.fullname,
             studentCount: c.studentCount || centerStudents.length,
             staffCount: c.staffCount || centerStaff.length,
             revenue: c.revenue || centerRevenue,

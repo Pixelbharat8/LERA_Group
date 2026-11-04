@@ -17,8 +17,12 @@ export default function ChairmanCentersPage() {
     phone: "",
     email: "",
     managerId: "",
-    isActive: true,
+    status: "ACTIVE",
   });
+
+  // The Center entity's field is `status` ("ACTIVE"/"INACTIVE"; DELETED rows are hidden
+  // server-side), NOT a boolean `isActive` — reading `isActive` made every centre show "Active".
+  const isCenterActive = (c: any) => (c?.status || "ACTIVE").toUpperCase() !== "INACTIVE";
 
   const fetchCenters = async () => {
     setLoading(true);
@@ -44,7 +48,7 @@ export default function ChairmanCentersPage() {
       });
       alert("Center created successfully!");
       setShowAddModal(false);
-      setNewCenter({ name: "", nameVi: "", code: "", address: "", phone: "", email: "", managerId: "", isActive: true });
+      setNewCenter({ name: "", nameVi: "", code: "", address: "", phone: "", email: "", managerId: "", status: "ACTIVE" });
       fetchCenters();
     } catch (error) {
       console.error("Error creating center:", error);
@@ -113,11 +117,11 @@ export default function ChairmanCentersPage() {
         </div>
         <div className="bg-white rounded-xl shadow p-4">
           <p className="text-gray-500 text-sm">Active Centers</p>
-          <p className="text-2xl font-bold text-green-600">{centers.filter(c => c.isActive !== false).length}</p>
+          <p className="text-2xl font-bold text-green-600">{centers.filter(isCenterActive).length}</p>
         </div>
         <div className="bg-white rounded-xl shadow p-4">
           <p className="text-gray-500 text-sm">Inactive Centers</p>
-          <p className="text-2xl font-bold text-red-600">{centers.filter(c => c.isActive === false).length}</p>
+          <p className="text-2xl font-bold text-red-600">{centers.filter(c => !isCenterActive(c)).length}</p>
         </div>
       </div>
 
@@ -133,9 +137,9 @@ export default function ChairmanCentersPage() {
                   <p className="text-gray-500 text-sm">{center.code}</p>
                 </div>
                 <span className={`px-2 py-1 rounded text-xs ${
-                  center.isActive !== false ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
+                  isCenterActive(center) ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
                 }`}>
-                  {center.isActive !== false ? "Active" : "Inactive"}
+                  {isCenterActive(center) ? "Active" : "Inactive"}
                 </span>
               </div>
               
@@ -296,8 +300,8 @@ export default function ChairmanCentersPage() {
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
                 <select
-                  value={editingCenter.isActive ? "active" : "inactive"}
-                  onChange={(e) => setEditingCenter({ ...editingCenter, isActive: e.target.value === "active" })}
+                  value={isCenterActive(editingCenter) ? "active" : "inactive"}
+                  onChange={(e) => setEditingCenter({ ...editingCenter, status: e.target.value === "active" ? "ACTIVE" : "INACTIVE" })}
                   className="w-full px-4 py-2 border rounded-lg"
                 >
                   <option value="active">Active</option>
