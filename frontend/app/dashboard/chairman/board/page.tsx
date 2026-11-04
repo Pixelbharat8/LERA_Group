@@ -13,6 +13,7 @@ type BoardMember = {
   phone?: string;
   position?: string;
   title?: string;
+  jobTitle?: string;
   department?: string;
   departmentId?: string;
   centerId?: string;
@@ -99,7 +100,7 @@ export default function BoardManagementPage() {
       const boardRoles = ["CHAIRMAN", "DIRECTOR", "BOARD_MEMBER", "BOARD"];
       const board = users.filter((u: BoardMember) => 
         boardRoles.some(role => u.roleName?.toUpperCase().includes(role)) ||
-        BOARD_POSITIONS.some(pos => u.position?.toLowerCase().includes(pos.toLowerCase()))
+        BOARD_POSITIONS.some(pos => (u.jobTitle || u.position || u.title || "").toLowerCase().includes(pos.toLowerCase()))
       );
       setBoardMembers(board);
 
@@ -137,7 +138,7 @@ export default function BoardManagementPage() {
       fullname: member.fullname || member.name || "",
       email: member.email || "",
       phone: member.phone || "",
-      position: member.position || member.title || "Board Director",
+      position: member.jobTitle || member.position || member.title || "Board Director",
       department: member.department || "",
       departmentId: member.departmentId || "",
       centerId: member.centerId || "",
@@ -163,6 +164,9 @@ export default function BoardManagementPage() {
         fullname: form.fullname,
         email: form.email,
         phone: form.phone,
+        // jobTitle is the only one of these the backend (User/RegisterRequest/UserDTO) actually
+        // stores and returns; position/title are kept for forward-compat but are dropped on save.
+        jobTitle: form.position,
         position: form.position,
         title: form.position,
         departmentId: form.departmentId || null,
@@ -246,7 +250,7 @@ export default function BoardManagementPage() {
       (member.fullname || member.name || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
       member.email.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesPosition = filterPosition === "all" || 
-      (member.position || member.title || "").toLowerCase().includes(filterPosition.toLowerCase());
+      (member.jobTitle || member.position || member.title || "").toLowerCase().includes(filterPosition.toLowerCase());
     return matchesSearch && matchesPosition;
   });
 
@@ -297,7 +301,7 @@ export default function BoardManagementPage() {
             <div>
               <p className="text-blue-100 text-sm">Executive Directors</p>
               <p className="text-3xl font-bold mt-1">
-                {boardMembers.filter(m => (m.position || m.title || "").toLowerCase().includes("executive")).length}
+                {boardMembers.filter(m => (m.jobTitle || m.position || m.title || "").toLowerCase().includes("executive")).length}
               </p>
             </div>
             <div className="text-4xl opacity-80">⭐</div>
@@ -319,7 +323,7 @@ export default function BoardManagementPage() {
             <div>
               <p className="text-orange-100 text-sm">Independent Directors</p>
               <p className="text-3xl font-bold mt-1">
-                {boardMembers.filter(m => (m.position || m.title || "").toLowerCase().includes("independent")).length}
+                {boardMembers.filter(m => (m.jobTitle || m.position || m.title || "").toLowerCase().includes("independent")).length}
               </p>
             </div>
             <div className="text-4xl opacity-80">🔷</div>
@@ -376,8 +380,8 @@ export default function BoardManagementPage() {
                   </div>
                   <div className="flex-1">
                     <h3 className="font-bold text-lg text-gray-900">{member.fullname || member.name}</h3>
-                    <span className={`inline-block px-2 py-1 text-xs rounded-full mt-1 ${getPositionColor(member.position || member.title)}`}>
-                      {member.position || member.title || "Board Member"}
+                    <span className={`inline-block px-2 py-1 text-xs rounded-full mt-1 ${getPositionColor(member.jobTitle || member.position || member.title)}`}>
+                      {member.jobTitle || member.position || member.title || "Board Member"}
                     </span>
                   </div>
                   <div className="flex gap-1">

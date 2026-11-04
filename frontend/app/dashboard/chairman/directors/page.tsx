@@ -13,6 +13,7 @@ type Director = {
   phone?: string;
   position?: string;
   title?: string;
+  jobTitle?: string;
   department?: string;
   departmentId?: string;
   centerId?: string;
@@ -125,7 +126,7 @@ export default function DirectorsPage() {
       const directorRoles = ["DIRECTOR", "MANAGER", "HEAD"];
       const directorList = users.filter((u: Director) => 
         directorRoles.some(role => u.roleName?.toUpperCase().includes(role)) ||
-        directorTitles.some(title => (u.position || u.title || "").toLowerCase().includes(title.toLowerCase().replace("director of ", "")))
+        directorTitles.some(title => (u.jobTitle || u.position || u.title || "").toLowerCase().includes(title.toLowerCase().replace("director of ", "")))
       );
       setDirectors(directorList);
 
@@ -162,7 +163,7 @@ export default function DirectorsPage() {
       fullname: director.fullname || director.name || "",
       email: director.email || "",
       phone: director.phone || "",
-      position: director.position || director.title || "Director of Operations",
+      position: director.jobTitle || director.position || director.title || "Director of Operations",
       departmentId: director.departmentId || "",
       centerId: director.centerId || "",
       bio: director.bio || "",
@@ -193,6 +194,9 @@ export default function DirectorsPage() {
         fullname: form.fullname,
         email: form.email,
         phone: form.phone,
+        // jobTitle is the only one of these the backend (User/RegisterRequest/UserDTO) actually
+        // stores and returns; position/title are kept for forward-compat but are dropped on save.
+        jobTitle: form.position,
         position: form.position,
         title: form.position,
         departmentId: form.departmentId || null,
@@ -261,7 +265,7 @@ export default function DirectorsPage() {
     const matchesSearch = 
       (director.fullname || director.name || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
       director.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (director.position || director.title || "").toLowerCase().includes(searchTerm.toLowerCase());
+      (director.jobTitle || director.position || director.title || "").toLowerCase().includes(searchTerm.toLowerCase());
     const matchesDepartment = filterDepartment === "all" || director.departmentId === filterDepartment;
     const matchesCenter = filterCenter === "all" || director.centerId === filterCenter;
     return matchesSearch && matchesDepartment && matchesCenter;
@@ -443,11 +447,11 @@ export default function DirectorsPage() {
                         <div key={director.id} className="border rounded-lg p-4 hover:shadow-md transition-shadow">
                           <div className="flex items-center gap-3">
                             <div className="w-12 h-12 bg-blue-100 rounded-full flex items-center justify-center text-xl">
-                              {getPositionIcon(director.position || director.title)}
+                              {getPositionIcon(director.jobTitle || director.position || director.title)}
                             </div>
                             <div className="flex-1">
                               <h4 className="font-semibold text-gray-900">{director.fullname || director.name}</h4>
-                              <p className="text-sm text-gray-500">{director.position || director.title}</p>
+                              <p className="text-sm text-gray-500">{director.jobTitle || director.position || director.title}</p>
                             </div>
                           </div>
                           <div className="mt-3 flex gap-2">
@@ -473,11 +477,11 @@ export default function DirectorsPage() {
                 <div key={director.id} className="border rounded-xl p-6 hover:shadow-lg transition-shadow bg-white">
                   <div className="flex items-start gap-4">
                     <div className="w-14 h-14 bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl flex items-center justify-center text-white text-2xl">
-                      {getPositionIcon(director.position || director.title)}
+                      {getPositionIcon(director.jobTitle || director.position || director.title)}
                     </div>
                     <div className="flex-1">
                       <h3 className="font-bold text-lg text-gray-900">{director.fullname || director.name}</h3>
-                      <p className="text-blue-600 font-medium text-sm">{director.position || director.title || "Director"}</p>
+                      <p className="text-blue-600 font-medium text-sm">{director.jobTitle || director.position || director.title || "Director"}</p>
                     </div>
                   </div>
 
@@ -552,11 +556,11 @@ export default function DirectorsPage() {
               <div className="p-6 space-y-6">
                 <div className="flex items-center gap-4">
                   <div className="w-20 h-20 bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl flex items-center justify-center text-white text-3xl">
-                    {getPositionIcon(selectedDirector.position || selectedDirector.title)}
+                    {getPositionIcon(selectedDirector.jobTitle || selectedDirector.position || selectedDirector.title)}
                   </div>
                   <div>
                     <h3 className="text-2xl font-bold text-gray-900">{selectedDirector.fullname || selectedDirector.name}</h3>
-                    <p className="text-blue-600 font-medium">{selectedDirector.position || selectedDirector.title}</p>
+                    <p className="text-blue-600 font-medium">{selectedDirector.jobTitle || selectedDirector.position || selectedDirector.title}</p>
                     <span className={`inline-block mt-2 px-3 py-1 text-sm rounded-full ${getStatusBadge(selectedDirector.status)}`}>
                       {selectedDirector.status || "ACTIVE"}
                     </span>
