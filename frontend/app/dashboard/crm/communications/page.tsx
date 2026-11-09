@@ -15,8 +15,9 @@ interface CallLog {
   duration?: number;
   outcome?: string;
   notes?: string;
-  createdBy?: string;
-  createdAt?: string;
+  // The call-logs controller emits the timestamp as `callDate` (from calledAt); it never sends
+  // createdAt/createdBy, so the Date column read "-" on every row.
+  callDate?: string;
 }
 
 /**
@@ -255,7 +256,7 @@ export default function CommunicationsPage() {
                       </td>
                       <td className="px-6 py-4 text-gray-500 text-sm max-w-xs truncate">{call.notes || "-"}</td>
                       <td className="px-6 py-4 text-gray-500 text-sm">
-                        {call.createdAt ? new Date(call.createdAt).toLocaleString() : "-"}
+                        {call.callDate ? new Date(call.callDate).toLocaleString() : "-"}
                       </td>
                     </tr>
                   ))

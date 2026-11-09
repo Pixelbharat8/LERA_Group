@@ -226,8 +226,8 @@ export default function CRMDashboard() {
               {recentLeads.map((lead, index) => (
                 <div key={index} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
                   <div>
-                    <p className="font-medium">{lead.name || lead.fullName || "Unknown"}</p>
-                    <p className="text-sm text-gray-500">{lead.phone || lead.email || "-"}</p>
+                    <p className="font-medium">{lead.parentName || lead.name || lead.fullName || "Unknown"}</p>
+                    <p className="text-sm text-gray-500">{lead.parentPhone || lead.parentEmail || lead.phone || lead.email || "-"}</p>
                   </div>
                   <span className={`px-2 py-1 text-xs rounded-full ${
                     lead.status === "NEW" ? "bg-blue-100 text-blue-800" :
