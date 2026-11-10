@@ -89,7 +89,7 @@ export default function FeeRulesPage() {
           // PERCENTAGE rules keep their percent in `amount` (FeeRule has no percentage column).
           percentage: rule.calculationType === 'PERCENTAGE' ? Number(rule.amount) || 0 : undefined,
           currency: 'VND',
-          applicableTo: 'ALL',
+          applicableTo: rule.applicableTo || 'ALL',
           minAge: rule.minAge,
           maxAge: rule.maxAge,
           isGlobal: rule.scope === 'GLOBAL',
@@ -99,7 +99,7 @@ export default function FeeRulesPage() {
             ? (Array.isArray(centersData) ? centersData : []).find((c: any) => String(c.id) === String(rule.centerId))?.name
             : undefined,
           isActive: rule.isActive,
-          priority: 1,
+          priority: rule.priority ?? 1,
           validFrom: rule.effectiveFrom,
           validTo: rule.effectiveTo,
           createdAt: rule.createdAt
@@ -172,7 +172,7 @@ export default function FeeRulesPage() {
       // calculation_type and scope null, so every create/edit failed. FeeRule has a single
       // numeric `amount` (@Positive) and no `percentage` column; nothing in the backend
       // computes from calculationType, so a PERCENTAGE rule stores its percent in `amount`.
-      // applicableTo/priority/courseCategory have no backend column and are not persisted.
+      // courseCategory has no backend column and is not persisted.
       const isPercent = form.ruleType === "PERCENTAGE";
       const payload = {
         name: form.name,
@@ -187,6 +187,8 @@ export default function FeeRulesPage() {
         isActive: editingRule ? editingRule.isActive !== false : true,
         effectiveFrom: form.validFrom || null,
         effectiveTo: form.validTo || null,
+        applicableTo: form.applicableTo || 'ALL',
+        priority: parseInt(form.priority) || 1,
       };
 
       if (editingRule) {

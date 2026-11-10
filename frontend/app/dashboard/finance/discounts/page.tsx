@@ -269,6 +269,10 @@ export default function DiscountsPage() {
           maxUses: form.usageLimit || null,
           // Discount has a minPurchase column; the form collected it but it was never sent.
           minPurchase: form.minPurchase ? Number(form.minPurchase) : null,
+          maxAmount: form.maxAmount ? Number(form.maxAmount) : null,
+          applicableTo: form.applicableTo || "ALL",
+          autoApply: !!form.autoApply,
+          stackable: !!form.stackable,
           validFrom: form.startDate || null,
           validTo: form.endDate || null,
           // updateDiscount replaces the whole row, so anything omitted resets: isActive fell back

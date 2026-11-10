@@ -15,6 +15,7 @@ type Refund = {
   amount: number;
   currency?: string;
   reason?: string;
+  rejectionReason?: string;
   status?: RefundStatus;
   processedAt?: string;
   createdAt?: string;
@@ -510,6 +511,13 @@ export default function RefundsPage() {
                 <div>
                   <p className="text-gray-500 text-sm mb-1">Reason</p>
                   <p className="bg-gray-50 rounded-lg p-3">{selectedRefund.reason}</p>
+                </div>
+              )}
+
+              {selectedRefund.rejectionReason && (
+                <div>
+                  <p className="text-gray-500 text-sm mb-1">Rejection reason</p>
+                  <p className="bg-red-50 text-red-800 rounded-lg p-3">{selectedRefund.rejectionReason}</p>
                 </div>
               )}
 
