@@ -101,4 +101,24 @@ class RefundServiceTest {
         assertNotNull(service.createRefund(refund(pid, "50", "PENDING")));
         verify(refundRepository).save(any());
     }
+
+    @Test
+    void rejectRefund_recordsTheReason() {
+        UUID id = UUID.randomUUID();
+        Refund r = refund(UUID.randomUUID(), "10", "PENDING");
+        when(refundRepository.findById(id)).thenReturn(Optional.of(r));
+        when(refundRepository.save(any(Refund.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Refund out = service.rejectRefund(id, "  duplicate request  ").orElseThrow();
+
+        assertEquals("REJECTED", out.getStatus());
+        assertEquals("duplicate request", out.getRejectionReason());
+    }
+
+    @Test
+    void rejectRefund_stillGuardsTerminalStates() {
+        UUID id = UUID.randomUUID();
+        when(refundRepository.findById(id)).thenReturn(Optional.of(refund(UUID.randomUUID(), "10", "COMPLETED")));
+        assertThrows(IllegalArgumentException.class, () -> service.rejectRefund(id, "too late"));
+    }
 }

@@ -122,7 +122,9 @@ public class RefundController {
     @PostMapping("/{id}/reject")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','CHAIRMAN','CEO','DIRECTOR')")
     public ResponseEntity<Refund> rejectRefund(@PathVariable UUID id, @RequestBody(required = false) Map<String, Object> body) {
-        return refundService.updateRefundStatus(id, "REJECTED")
+        // The page sends { reason }; it used to be ignored, so the admin's reason was lost.
+        Object reason = body == null ? null : body.get("reason");
+        return refundService.rejectRefund(id, reason == null ? null : reason.toString())
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.notFound().build());
     }

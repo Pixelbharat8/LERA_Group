@@ -45,6 +45,14 @@ public class FeeRule {
     @Column(name = "max_age")
     private Integer maxAge;
 
+    /** Ordering hint when several rules match (lower = first). Stored config. */
+    @Column(name = "priority")
+    private Integer priority = 1;
+
+    /** ALL / NEW_STUDENTS / EXISTING_STUDENTS / SIBLINGS. Stored config. */
+    @Column(name = "applicable_to", length = 50)
+    private String applicableTo;
+
     @Column(name = "is_active")
     private Boolean isActive = true;
 
@@ -103,6 +111,12 @@ public class FeeRule {
 
     public Integer getMaxAge() { return maxAge; }
     public void setMaxAge(Integer maxAge) { this.maxAge = maxAge; }
+
+    public Integer getPriority() { return priority; }
+    public void setPriority(Integer priority) { this.priority = priority; }
+
+    public String getApplicableTo() { return applicableTo; }
+    public void setApplicableTo(String applicableTo) { this.applicableTo = applicableTo; }
 
     public Boolean getIsActive() { return isActive; }
     public void setIsActive(Boolean isActive) { this.isActive = isActive; }

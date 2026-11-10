@@ -105,6 +105,18 @@ public class RefundService {
             "COMPLETED", java.util.Set.of(),
             "REJECTED", java.util.Set.of());
 
+    /** Reject a refund and record the admin's reason (the transition guard still applies). */
+    @Transactional
+    public Optional<Refund> rejectRefund(UUID id, String reason) {
+        return updateRefundStatus(id, "REJECTED").map(refund -> {
+            if (reason != null && !reason.isBlank()) {
+                refund.setRejectionReason(reason.trim());
+                return refundRepository.save(refund);
+            }
+            return refund;
+        });
+    }
+
     @Transactional
     public Optional<Refund> updateRefundStatus(UUID id, String status) {
         if (status == null || status.isBlank()) {

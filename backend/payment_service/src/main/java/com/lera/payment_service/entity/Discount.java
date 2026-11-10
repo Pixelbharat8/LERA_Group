@@ -42,6 +42,21 @@ public class Discount {
     @PositiveOrZero
     private BigDecimal minPurchase;
 
+    /** Cap on the money a PERCENTAGE discount may take off (stored config; not enforced server-side). */
+    @Column(name = "max_amount", precision = 12, scale = 2)
+    @PositiveOrZero
+    private BigDecimal maxAmount;
+
+    /** What the discount covers: ALL / TUITION / MATERIALS / REGISTRATION / SPECIFIC_COURSE (stored config). */
+    @Column(name = "applicable_to", length = 50)
+    private String applicableTo;
+
+    @Column(name = "auto_apply")
+    private Boolean autoApply = false;
+
+    @Column(name = "stackable")
+    private Boolean stackable = false;
+
     @Column(name = "valid_from")
     private LocalDate validFrom;
 
@@ -96,6 +111,18 @@ public class Discount {
 
     public LocalDate getValidTo() { return validTo; }
     public void setValidTo(LocalDate validTo) { this.validTo = validTo; }
+
+    public BigDecimal getMaxAmount() { return maxAmount; }
+    public void setMaxAmount(BigDecimal maxAmount) { this.maxAmount = maxAmount; }
+
+    public String getApplicableTo() { return applicableTo; }
+    public void setApplicableTo(String applicableTo) { this.applicableTo = applicableTo; }
+
+    public Boolean getAutoApply() { return autoApply; }
+    public void setAutoApply(Boolean autoApply) { this.autoApply = autoApply; }
+
+    public Boolean getStackable() { return stackable; }
+    public void setStackable(Boolean stackable) { this.stackable = stackable; }
 
     public Boolean getIsActive() { return isActive; }
     public void setIsActive(Boolean isActive) { this.isActive = isActive; }
