@@ -98,14 +98,21 @@ export default function FinanceDashboardPage() {
         });
       }
 
-      if (Array.isArray(centersData) && centersData.length > 0) {
-        setCenterRevenue(centersData.map((c: any) => ({
+      // Org-wide roles get a list; centre-scoped staff (CENTER_MANAGER/ACCOUNTANT) get a single
+      // map from getRevenueByCenterId, which the Array.isArray check discarded — their
+      // revenue-by-centre section was always empty. That map names its fields
+      // outstandingAmount/totalInvoices rather than outstanding/invoiceCount.
+      const centerRows = Array.isArray(centersData)
+        ? centersData
+        : (centersData && typeof centersData === 'object' && (centersData as any).centerId ? [centersData] : []);
+      if (centerRows.length > 0) {
+        setCenterRevenue(centerRows.map((c: any) => ({
           id: c.centerId || c.id,
           name: c.centerName || centerNameById.get(String(c.centerId || c.id)) || c.name || 'Unknown Center',
           revenue: Number(c.totalRevenue) || 0,
-          students: Number(c.studentCount ?? c.invoiceCount) || 0,
+          students: Number(c.studentCount ?? c.invoiceCount ?? c.totalInvoices) || 0,
           collected: Number(c.totalRevenue) || 0,
-          outstanding: Number(c.outstanding) || 0
+          outstanding: Number(c.outstanding ?? c.outstandingAmount) || 0
         })));
       } else {
         setCenterRevenue([]);
@@ -118,9 +125,10 @@ export default function FinanceDashboardPage() {
           setRecentTransactions(payments.slice(0, 10).map((p: any) => ({
             id: p.id,
             type: "PAYMENT" as const,
-            description: p.description || `Payment #${p.id?.slice(0, 8)}`,
+            // Payment has notes/paidAt, not description/paymentDate.
+            description: p.notes || p.description || `Payment #${p.id?.slice(0, 8)}`,
             amount: p.amount || 0,
-            date: p.paymentDate || p.createdAt?.split('T')[0] || '',
+            date: (p.paidAt || p.paymentDate || p.createdAt || '').split('T')[0],
             status: p.status || 'COMPLETED'
           })));
         }
