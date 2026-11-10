@@ -103,25 +103,43 @@ export default function DiscountsPage() {
                 apiFetch(`/api/student-discounts?studentId=${encodeURIComponent(s.id)}`).catch(() => [])
               )
             ).then((batches) => batches.flatMap((b) => (Array.isArray(b) ? b : [])))
-          : apiFetch("/api/student-discounts").catch(() => []),
+          : apiFetch("/api/student-discounts?size=1000").catch(() => []),
       ]);
 
-      if (Array.isArray(studentDiscountsData)) {
-        setStudentDiscounts(studentDiscountsData.map((sd: any) => ({
+      // StudentDiscount is FLAT (discountId/discountName/discountType/discountValue/status) — there
+      // is no nested `discount` object, no `isActive`, no `studentName`. Reading those made every
+      // row "Unknown / 0% / EXPIRED". The create path never fills discountName/Type/Value either,
+      // so resolve them from the discount catalogue, and the student name from the loaded roster.
+      // The unfiltered call returns a Spring Page ({content:[...]}), so unwrap it too.
+      const sdList = Array.isArray(studentDiscountsData)
+        ? studentDiscountsData
+        : ((studentDiscountsData as any)?.content || []);
+      const discountById = new Map<string, any>(
+        (Array.isArray(discountsData) ? discountsData : []).map((d: any) => [String(d.id), d])
+      );
+      const studentNameById = new Map<string, string>(
+        studentsList.map((s: any) => [String(s.id), s.fullname || s.fullName || s.name || ""])
+      );
+      setStudentDiscounts(sdList.map((sd: any) => {
+        const d = discountById.get(String(sd.discountId));
+        return {
           id: sd.id,
           studentId: sd.studentId,
-          studentName: sd.studentName || 'Unknown',
-          discountId: sd.discount?.id,
-          discountName: sd.discount?.name || 'Unknown',
-          discountType: sd.discount?.type || 'PERCENTAGE',
-          discountValue: sd.discount?.value || 0,
+          studentName: studentNameById.get(String(sd.studentId)) || 'Unknown',
+          discountId: sd.discountId,
+          discountName: sd.discountName || d?.name || 'Unknown',
+          discountType: sd.discountType || d?.discountType || 'PERCENTAGE',
+          discountValue: Number(sd.discountValue ?? d?.discountValue ?? 0),
           startDate: sd.startDate || sd.createdAt,
           endDate: sd.endDate,
-          status: sd.isActive ? 'ACTIVE' : 'EXPIRED',
-          appliedBy: sd.appliedBy || 'System',
+          status: (() => {
+            const s = String(sd.status || 'ACTIVE').toUpperCase();
+            return s === 'ACTIVE' ? 'ACTIVE' : s === 'EXPIRED' ? 'EXPIRED' : 'REVOKED';
+          })(),
+          appliedBy: 'System',
           reason: sd.reason
-        })));
-      }
+        };
+      }));
 
       // The payment service serializes discounts with discountType/discountValue/currentUses/
       // maxUses/validFrom/validTo/isActive; this page's Discount shape uses type/value/usageCount/
