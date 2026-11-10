@@ -189,6 +189,25 @@ export default function UsersPage() {
         throw new Error(data.message || "Failed to create user");
       }
 
+      // /api/auth/register drops salary/hourlyRate (they live in payroll, not RegisterRequest), so
+      // persist compensation to the payroll service for the new user — mirroring the edit path,
+      // which otherwise was the only place pay could be saved.
+      const newUserId = data.user?.id;
+      if (newUserId && (formData.salary || formData.hourlyRate)) {
+        try {
+          await apiFetch(`/api/salary-config/teacher/${newUserId}`, {
+            method: "PUT",
+            body: JSON.stringify({
+              baseSalary: formData.salary ? parseFloat(formData.salary) : 0,
+              hourlyRate: formData.hourlyRate ? parseFloat(formData.hourlyRate) : 0,
+              salaryType: formData.employmentType === 'FULL_TIME' ? 'MONTHLY' : 'HOURLY'
+            })
+          });
+        } catch (salaryErr) {
+          console.error('Failed to save salary config on create:', salaryErr);
+        }
+      }
+
       setShowAddModal(false);
       fetchUsers(); // Refresh the list
       alert("User created successfully!");
