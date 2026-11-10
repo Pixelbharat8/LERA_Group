@@ -267,9 +267,15 @@ export default function DiscountsPage() {
           discountType: form.type,
           discountValue: form.value,
           maxUses: form.usageLimit || null,
+          // Discount has a minPurchase column; the form collected it but it was never sent.
+          minPurchase: form.minPurchase ? Number(form.minPurchase) : null,
           validFrom: form.startDate || null,
           validTo: form.endDate || null,
-          description: form.description,
+          // updateDiscount replaces the whole row, so anything omitted resets: isActive fell back
+          // to the entity default (true) — editing a deactivated discount silently re-enabled it —
+          // and nameVi (not on this form) was wiped. Carry both over from the row being edited.
+          isActive: editingDiscount ? editingDiscount.status !== "INACTIVE" : true,
+          nameVi: (editingDiscount as any)?.nameVi ?? null,
         })
       });
 
