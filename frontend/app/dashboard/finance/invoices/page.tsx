@@ -129,7 +129,9 @@ export default function InvoicesPage() {
           studentName: inv.studentName || studentNameById.get(String(inv.studentId)) || 'Unknown Student',
           centerId: inv.centerId,
           centerName: inv.centerName || centerNameById.get(String(inv.centerId)) || 'Unknown Center',
-          courseName: inv.courseName,
+          // Invoices have no course link; the course is what the TUITION line item describes.
+          courseName: inv.courseName
+            || (inv.items || []).find((it: any) => String(it.itemType || '').toUpperCase() === 'TUITION')?.description,
           invoiceDate: inv.invoiceDate || inv.createdAt?.split('T')[0],
           dueDate: inv.dueDate,
           subtotal: inv.subtotal || inv.totalAmount || 0,
