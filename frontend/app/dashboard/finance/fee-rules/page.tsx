@@ -86,12 +86,18 @@ export default function FeeRulesPage() {
           ruleType: rule.calculationType || 'FLAT',
           category: rule.category || 'TUITION',
           amount: rule.amount || 0,
+          // PERCENTAGE rules keep their percent in `amount` (FeeRule has no percentage column).
+          percentage: rule.calculationType === 'PERCENTAGE' ? Number(rule.amount) || 0 : undefined,
           currency: 'VND',
           applicableTo: 'ALL',
           minAge: rule.minAge,
           maxAge: rule.maxAge,
           isGlobal: rule.scope === 'GLOBAL',
           centerId: rule.centerId,
+          // FeeRule carries only centerId; resolve the name from the centres loaded alongside.
+          centerName: rule.centerId
+            ? (Array.isArray(centersData) ? centersData : []).find((c: any) => String(c.id) === String(rule.centerId))?.name
+            : undefined,
           isActive: rule.isActive,
           priority: 1,
           validFrom: rule.effectiveFrom,
@@ -161,13 +167,26 @@ export default function FeeRulesPage() {
 
   const handleSave = async () => {
     try {
+      // Send the FeeRule entity's own field names. The old `...form` spread sent ruleType/
+      // isGlobal/validFrom/validTo, which Jackson dropped — leaving the NOT NULL columns
+      // calculation_type and scope null, so every create/edit failed. FeeRule has a single
+      // numeric `amount` (@Positive) and no `percentage` column; nothing in the backend
+      // computes from calculationType, so a PERCENTAGE rule stores its percent in `amount`.
+      // applicableTo/priority/courseCategory have no backend column and are not persisted.
+      const isPercent = form.ruleType === "PERCENTAGE";
       const payload = {
-        ...form,
-        amount: parseFloat(form.amount) || 0,
-        percentage: form.percentage ? parseFloat(form.percentage) : null,
+        name: form.name,
+        description: form.description,
+        category: form.category,
+        calculationType: form.ruleType,
+        amount: isPercent ? (parseFloat(form.percentage) || 0) : (parseFloat(form.amount) || 0),
+        scope: form.isGlobal ? "GLOBAL" : "CENTER",
+        centerId: !form.isGlobal && form.centerId ? form.centerId : null,
         minAge: form.minAge ? parseInt(form.minAge) : null,
         maxAge: form.maxAge ? parseInt(form.maxAge) : null,
-        priority: parseInt(form.priority) || 1
+        isActive: editingRule ? editingRule.isActive !== false : true,
+        effectiveFrom: form.validFrom || null,
+        effectiveTo: form.validTo || null,
       };
 
       if (editingRule) {
@@ -201,10 +220,9 @@ export default function FeeRulesPage() {
 
   const toggleRuleStatus = async (rule: FeeRule) => {
     try {
-      await apiFetch(`/api/fee-rules/${rule.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ ...rule, isActive: !rule.isActive })
-      });
+      // Use the dedicated toggle endpoint. PUTting the UI-mapped rule sent the wrong keys and
+      // FeeRuleService.updateRule saves the body wholesale, nulling calculationType/scope → failure.
+      await apiFetch(`/api/fee-rules/${rule.id}/toggle`, { method: "PATCH" });
       await fetchData();
     } catch (err) {
       console.error("Error toggling rule:", err);
