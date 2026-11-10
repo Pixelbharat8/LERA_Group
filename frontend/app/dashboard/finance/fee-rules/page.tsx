@@ -66,10 +66,14 @@ export default function FeeRulesPage() {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [rulesData, centersData] = await Promise.all([
-        apiFetch('/api/fee-rules').catch(() => []),
+      // With no filter params, GET /api/fee-rules returns a Spring Page ({content:[...]}),
+      // not an array, so the old Array.isArray check always failed and the list was empty.
+      // size=1000: the stat cards are computed client-side, so the default 20 would undercount.
+      const [rawRules, centersData] = await Promise.all([
+        apiFetch('/api/fee-rules?size=1000').catch(() => []),
         apiFetch('/api/centers').catch(() => [])
       ]);
+      const rulesData = Array.isArray(rawRules) ? rawRules : ((rawRules as any)?.content || []);
 
       setCenters(Array.isArray(centersData) ? centersData : []);
 

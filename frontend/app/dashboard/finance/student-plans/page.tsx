@@ -87,7 +87,8 @@ export default function StudentFeePlansPage() {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const plansUrl = buildCenterFilterUrl('/api/student-fee-plans', shouldFilterByCenter ? userCenterId : null);
+      // Unfiltered GET /api/student-fee-plans returns a Spring Page ({content:[...]}) — unwrapped below.
+      const plansUrl = buildCenterFilterUrl('/api/student-fee-plans?size=1000', shouldFilterByCenter ? userCenterId : null);
       const studentsUrl = buildCenterFilterUrl('/api/students', shouldFilterByCenter ? userCenterId : null);
       // `/api/courses` is staff-only (AcademyRoles.STAFF, which excludes ACCOUNTANT), so this page
       // 403'd for the very role that uses it — an accountant building a payment plan could not see
@@ -96,13 +97,14 @@ export default function StudentFeePlansPage() {
       // Course programmes are not centre-scoped (course_programs has no center_id), so the centre
       // filter was a no-op anyway.
       const coursesUrl = '/api/courses/active';
-      const [plansData, studentsData, coursesData, centersData] = await Promise.all([
+      const [rawPlans, studentsData, coursesData, centersData] = await Promise.all([
         apiFetch(plansUrl).catch(() => []),
         apiFetch(studentsUrl).catch(() => []),
         apiFetch(coursesUrl).catch(() => []),
         apiFetch('/api/centers').catch(() => [])
       ]);
 
+      const plansData = Array.isArray(rawPlans) ? rawPlans : ((rawPlans as any)?.content || []);
       setStudents(Array.isArray(studentsData) ? studentsData : []);
       setCourses(Array.isArray(coursesData) ? coursesData : []);
       setCenters(Array.isArray(centersData) ? centersData : []);
@@ -622,11 +624,13 @@ export default function StudentFeePlansPage() {
               </div>
 
               {/* Discounts */}
-              {selectedPlan.discounts.length > 0 && (
+              {/* StudentFeePlan has no `discounts` property — unguarded `.length` threw and
+                  crashed the detail modal. Only a numeric discountAmount is on the entity. */}
+              {(selectedPlan.discounts || []).length > 0 && (
                 <div>
                   <p className="text-gray-500 text-sm mb-2">Applied Discounts</p>
                   <div className="flex flex-wrap gap-2">
-                    {selectedPlan.discounts.map((d, i) => (
+                    {(selectedPlan.discounts || []).map((d, i) => (
                       <span key={i} className="px-2 py-1 bg-green-100 text-green-800 rounded text-sm">
                         🏷️ {d}
                       </span>

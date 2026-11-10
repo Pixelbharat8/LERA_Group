@@ -75,7 +75,8 @@ export default function RefundsPage() {
     try {
       const center = shouldFilterByCenter ? centerId : null;
       const [refundsData, paymentsData, studentsData, centersData] = await Promise.all([
-        apiFetch("/api/refunds").catch(() => []),
+        // GET /api/refunds returns a Spring Page ({content:[...]}), not an array — unwrapped below.
+        apiFetch("/api/refunds?size=1000").catch(() => []),
         apiFetch(buildCenterFilterUrl("/api/payments", center)).catch(() => []),
         apiFetch(buildCenterFilterUrl("/api/students", center)).catch(() => []),
         apiFetch("/api/centers").catch(() => [])
@@ -99,7 +100,7 @@ export default function RefundsPage() {
       });
       setCenters(centerMap);
 
-      setRefunds(Array.isArray(refundsData) ? refundsData : []);
+      setRefunds(Array.isArray(refundsData) ? refundsData : ((refundsData as any)?.content || []));
     } catch {
       setRefunds([]);
     } finally {
