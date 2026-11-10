@@ -81,7 +81,9 @@ export default function SuperAdminTeachersPage() {
           }
           return {
             ...teacher,
-            fullname: teacher.fullname || teacher.teacherCode || "Unknown"
+            // Teachers created without a linked user carry their name in displayName (the entity's
+            // real column), not fullname — read that so the row isn't shown as its code/"Unknown".
+            fullname: teacher.displayName || teacher.displayNameVi || teacher.fullname || teacher.teacherCode || "Unknown"
           };
         })
       );
@@ -105,9 +107,12 @@ export default function SuperAdminTeachersPage() {
 
   const handleCreate = async () => {
     try {
+      // Teacher has no `fullname` column — the name belongs in displayName (as academicmanager's
+      // teacher form does), else it is dropped and the teacher saves nameless.
+      const { fullname, ...teacherFields } = newTeacher;
       await apiFetch("/api/teachers", {
         method: "POST",
-        body: JSON.stringify(newTeacher),
+        body: JSON.stringify({ ...teacherFields, displayName: fullname }),
       });
       alert("Teacher created successfully!");
       setShowAddModal(false);
@@ -122,9 +127,12 @@ export default function SuperAdminTeachersPage() {
   const handleUpdate = async () => {
     if (!editingTeacher) return;
     try {
+      // Write the edited name to displayName (the real column); `fullname` is a display-only alias
+      // the list synthesises and the entity would drop.
+      const { fullname, ...teacherFields } = editingTeacher;
       await apiFetch(`/api/teachers/${editingTeacher.id}`, {
         method: "PUT",
-        body: JSON.stringify(editingTeacher),
+        body: JSON.stringify({ ...teacherFields, displayName: fullname }),
       });
       alert("Teacher updated successfully!");
       setShowEditModal(false);
