@@ -116,7 +116,8 @@ export default function CenterAdminDashboard() {
         totalClasses: classesArr.length,
         pendingAttendance,
         pendingLeaves,
-        todayClasses: classesArr.length,
+        // Filled in below from today's real class sessions (was the total class count).
+        todayClasses: 0,
       });
 
       // Recent activity from REAL data: newest enrolled students for this center.
@@ -136,8 +137,8 @@ export default function CenterAdminDashboard() {
       const teacherById = new Map(
         teachersArr.map((tt: any) => [
           String(tt.id),
-          tt.fullName || tt.fullname || tt.name ||
-            `${tt.firstName || ""} ${tt.lastName || ""}`.trim() || "—",
+          // Teacher has displayName; the name itself usually lives on the linked user.
+          tt.displayName || "",
         ])
       );
       const classById = new Map(classesArr.map((c: any) => [String(c.id), c]));
@@ -150,20 +151,22 @@ export default function CenterAdminDashboard() {
         .filter((s: any) => s && typeof s === "object" && String(s.sessionDate || "").startsWith(today))
         .map((s: any) => {
           const cls: any = classById.get(String(s.classId));
-          const tName = cls?.teacherId ? teacherById.get(String(cls.teacherId)) : undefined;
+          // The class list already resolves its teacher's name (teacherName).
+          const tName = cls?.teacherName || (cls?.teacherId ? teacherById.get(String(cls.teacherId)) : undefined);
           const start = String(s.startTime || "").slice(0, 5);
           const end = String(s.endTime || "").slice(0, 5);
           return {
             id: String(s.id ?? `${s.classId}-${start}`),
             time: start && end ? `${start} - ${end}` : start || "—",
-            className: cls?.name || cls?.className || "Class",
+            className: cls?.name || "—",
             teacher: tName || "—",
-            students: cls?.currentEnrollment ?? cls?.enrolledCount ?? "—",
+            students: cls?.studentCount ?? "—",
             status: String(s.status || "SCHEDULED"),
           };
         })
         .sort((a, b) => a.time.localeCompare(b.time));
       setTodaySchedule(schedule);
+      setStats((s) => ({ ...s, todayClasses: schedule.length }));
     } catch (err) {
       console.error("Failed to fetch dashboard data:", err);
     } finally {

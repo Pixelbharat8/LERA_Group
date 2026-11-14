@@ -172,7 +172,7 @@ public class TeacherController {
     }
     
     @PostMapping
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','CHAIRMAN','CEO','DIRECTOR','CENTER_MANAGER')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','CHAIRMAN','CEO','DIRECTOR','CENTER_MANAGER','ACADEMIC_MANAGER')")
     public ResponseEntity<Teacher> createTeacher(@Valid @RequestBody Teacher teacher) {
         // Provision a TEACHER login exactly as /teachers/bulk already does. Without this a teacher
         // added one at a time through the admin UI got a profile with NO user account and could
@@ -201,7 +201,7 @@ public class TeacherController {
     }
     
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','CHAIRMAN','CEO','DIRECTOR','CENTER_MANAGER')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','CHAIRMAN','CEO','DIRECTOR','CENTER_MANAGER','ACADEMIC_MANAGER')")
     public ResponseEntity<Teacher> updateTeacher(@PathVariable UUID id, @Valid @RequestBody Teacher teacherDetails) {
         return teacherService.update(id, teacherDetails)
                 .map(ResponseEntity::ok)

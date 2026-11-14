@@ -42,7 +42,19 @@ public class NotificationService {
     public Notification createNotification(UUID userId, String title, String titleVi, 
                                            String message, String messageVi, 
                                            String type, String referenceType, UUID referenceId) {
+        return createNotification(userId, title, titleVi, message, messageVi, type, referenceType, referenceId, null);
+    }
+
+    /**
+     * Create a notification stamped with the centre it belongs to, so the centre inbox
+     * ({@code GET /api/notifications/center/{centerId}}) can find it.
+     */
+    public Notification createNotification(UUID userId, String title, String titleVi,
+                                           String message, String messageVi,
+                                           String type, String referenceType, UUID referenceId,
+                                           UUID centerId) {
         Notification notification = new Notification();
+        notification.setCenterId(centerId);
         notification.setUserId(userId);
         notification.setTitle(title);
         notification.setTitleVi(titleVi);

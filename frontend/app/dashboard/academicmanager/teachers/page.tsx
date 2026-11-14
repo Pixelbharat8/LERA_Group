@@ -28,7 +28,9 @@ interface Center {
 }
 
 export default function AcademicManagerTeachersPage() {
-  const { centerId, shouldFilterByCenter, loading: userLoading } = useUserCenter();
+  const { centerId, shouldFilterByCenter, userRole, loading: userLoading } = useUserCenter();
+  // DELETE /api/teachers/{id} is limited to these roles; others would only get a 403.
+  const canDelete = ["SUPER_ADMIN", "CHAIRMAN", "CEO", "DIRECTOR"].includes(userRole || "");
   const [teachers, setTeachers] = useState<Teacher[]>([]);
   const [centers, setCenters] = useState<Center[]>([]);
   const [loading, setLoading] = useState(true);
@@ -122,6 +124,8 @@ export default function AcademicManagerTeachersPage() {
       const newTeacher = await apiFetch("/api/teachers", {
         method: "POST",
         body: JSON.stringify({
+          // email + displayName are what the backend uses to provision the teacher's login.
+          email: formData.email.trim() || null,
           teacherCode: formData.teacherCode,
           specialization: formData.specialization,
           qualification: formData.qualification,
@@ -130,7 +134,7 @@ export default function AcademicManagerTeachersPage() {
           bio: formData.bio,
           centerId: formData.centerId || null,
           status: "ACTIVE",
-          displayName: formData.displayName || null,
+          displayName: formData.displayName || formData.fullName.trim() || null,
           displayNameVi: formData.displayNameVi || null,
           photoUrl: formData.photoUrl || null,
           bioVi: formData.bioVi || null,
@@ -138,11 +142,15 @@ export default function AcademicManagerTeachersPage() {
           isNativeSpeaker: formData.isNativeSpeaker
         })
       });
-      setTeachers([...teachers, newTeacher]);
+      setTeachers([...teachers, {
+        ...newTeacher,
+        fullName: formData.fullName.trim() || newTeacher?.displayName || "",
+        email: newTeacher?.email || formData.email.trim()
+      }]);
       setShowAddModal(false);
       setFormData(emptyForm);
     } catch (err: any) {
-      setError(err.message);
+      setError(err?.message || "Failed to add teacher");
     } finally {
       setSaving(false);
     }
@@ -154,8 +162,9 @@ export default function AcademicManagerTeachersPage() {
     try {
       await apiFetch(`/api/teachers/${id}`, { method: "DELETE" });
       setTeachers(teachers.filter(t => t.id !== id));
-    } catch (err) {
+    } catch (err: any) {
       console.error("Error deleting teacher:", err);
+      setError(err?.message || "Failed to delete teacher");
     }
   };
 
@@ -197,11 +206,14 @@ export default function AcademicManagerTeachersPage() {
         })
       });
 
-      setTeachers(teachers.map(t => t.id === editingTeacher.id ? updatedTeacher : t));
+      // The PUT response is the bare teacher row — keep the name/email already resolved for it.
+      setTeachers(teachers.map(t => t.id === editingTeacher.id
+        ? { ...updatedTeacher, fullName: editingTeacher.fullName, email: editingTeacher.email }
+        : t));
       setShowEditModal(false);
       setEditingTeacher(null);
     } catch (err: any) {
-      setError(err.message);
+      setError(err?.message || "Failed to update teacher");
     } finally {
       setSaving(false);
     }
@@ -321,12 +333,14 @@ export default function AcademicManagerTeachersPage() {
                       >
                         Edit
                       </button>
-                      <button
-                        onClick={() => handleDelete(teacher.id)}
-                        className="text-red-600 hover:text-red-800"
-                      >
-                        Delete
-                      </button>
+                      {canDelete && (
+                        <button
+                          onClick={() => handleDelete(teacher.id)}
+                          className="text-red-600 hover:text-red-800"
+                        >
+                          Delete
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -341,8 +355,36 @@ export default function AcademicManagerTeachersPage() {
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
           <div className="bg-white rounded-xl p-8 max-w-lg w-full mx-4 max-h-[90vh] overflow-y-auto">
             <h2 className="text-2xl font-bold mb-6">Add New Teacher</h2>
-            
+
+            {error && (
+              <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg mb-4">
+                {error}
+              </div>
+            )}
+
             <form onSubmit={handleSubmit} className="space-y-4">
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Full Name *</label>
+                  <input
+                    type="text"
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    value={formData.fullName}
+                    onChange={(e) => setFormData({ ...formData, fullName: e.target.value })}
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Email</label>
+                  <input
+                    type="email"
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    value={formData.email}
+                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                  />
+                  <p className="text-xs text-gray-500 mt-1">Used to create the teacher&apos;s login. Without it no account is created.</p>
+                </div>
+              </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">Teacher Code *</label>
@@ -452,6 +494,12 @@ export default function AcademicManagerTeachersPage() {
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
           <div className="bg-white rounded-xl p-8 max-w-lg w-full mx-4 max-h-[90vh] overflow-y-auto">
             <h2 className="text-2xl font-bold mb-6">Edit Teacher</h2>
+
+            {error && (
+              <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg mb-4">
+                {error}
+              </div>
+            )}
             
             <form onSubmit={handleUpdate} className="space-y-4">
               <div className="grid grid-cols-2 gap-4">

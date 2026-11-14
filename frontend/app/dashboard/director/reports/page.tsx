@@ -3,17 +3,31 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { apiFetch } from "../../../../lib/api";
-import { exportToCsv, exportToExcel, datedFilename } from "@/lib/export-csv";
+import { exportToExcel, datedFilename } from "@/lib/export-csv";
 
+// GET /api/reports returns the scheduled-report definitions (ScheduledReport entity).
 interface Report {
   id: string;
-  title: string;
-  type: "academic" | "financial" | "operational" | "hr" | "marketing";
-  period: string;
-  generatedDate: string;
-  status: "ready" | "generating" | "failed";
-  downloadUrl?: string;
+  name?: string | null;
+  reportType?: string | null; // SUMMARY, STUDENTS, TEACHERS, ENROLLMENTS
+  frequency?: string | null;  // DAILY, WEEKLY, MONTHLY
+  recipients?: string | null;
+  centerId?: string | null;
+  nextRun?: string | null;
+  lastRun?: string | null;
+  enabled?: boolean | null;
 }
+
+const REPORT_TYPES = ["SUMMARY", "STUDENTS", "TEACHERS", "ENROLLMENTS"];
+
+const typeOf = (r: Report) => (r.reportType || "").toUpperCase();
+const formatDateTime = (iso?: string | null) => {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? "—" : d.toLocaleString();
+};
+const titleCase = (s?: string | null) =>
+  s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : "—";
 
 interface ReportMetric {
   label: string;
@@ -27,6 +41,7 @@ export default function DirectorReportsPage() {
   const [loading, setLoading] = useState(true);
   const [activeType, setActiveType] = useState<string>("all");
   const [metrics, setMetrics] = useState<ReportMetric[]>([]);
+  const [generatingId, setGeneratingId] = useState<string | null>(null);
 
   useEffect(() => {
     fetchReports();
@@ -39,7 +54,7 @@ export default function DirectorReportsPage() {
       const data = await apiFetch("/api/reports").catch(() => []);
       
       // Show only real reports from the API — never fabricate a list.
-      setReports(Array.isArray(data) ? data : []);
+      setReports(Array.isArray(data) ? data : (Array.isArray(data?.content) ? data.content : []));
     } catch (error) {
       console.error("Error fetching reports:", error);
     } finally {
@@ -58,12 +73,12 @@ export default function DirectorReportsPage() {
       // Real counts only; no fabricated fallbacks or invented trend percentages.
       // Metrics without a data source show "—" instead of made-up figures.
       setMetrics([
-        { label: "Total Students", value: Array.isArray(students) ? students.length : 0, change: 0, trend: "stable" },
-        { label: "Total Teachers", value: Array.isArray(teachers) ? teachers.length : 0, change: 0, trend: "stable" },
-        { label: "Active Centers", value: Array.isArray(centers) ? centers.filter((c: any) => c.status === "ACTIVE").length : 0, change: 0, trend: "stable" },
-        { label: "Avg. Class Size", value: "—", change: 0, trend: "stable" },
-        { label: "Retention Rate", value: "—", change: 0, trend: "stable" },
-        { label: "Satisfaction Score", value: "—", change: 0, trend: "stable" },
+        { label: "Total Students", value: Array.isArray(students) ? students.length : 0 },
+        { label: "Total Teachers", value: Array.isArray(teachers) ? teachers.length : 0 },
+        { label: "Active Centers", value: Array.isArray(centers) ? centers.filter((c: any) => c.status === "ACTIVE").length : 0 },
+        { label: "Avg. Class Size", value: "—" },
+        { label: "Retention Rate", value: "—" },
+        { label: "Satisfaction Score", value: "—" },
       ]);
     } catch (error) {
       console.error("Error fetching metrics:", error);
@@ -71,28 +86,56 @@ export default function DirectorReportsPage() {
   };
 
   const reportColumns = [
-    { key: "title" as const, label: "Title" },
-    { key: "type" as const, label: "Type" },
-    { key: "period" as const, label: "Period" },
-    { key: "generatedDate" as const, label: "Generated Date" },
-    { key: "status" as const, label: "Status" },
+    { key: (r: Report) => r.name || "", label: "Name" },
+    { key: (r: Report) => typeOf(r), label: "Report Type" },
+    { key: (r: Report) => r.frequency || "", label: "Frequency" },
+    { key: (r: Report) => r.nextRun || "", label: "Next Run" },
+    { key: (r: Report) => r.lastRun || "", label: "Last Run" },
+    { key: (r: Report) => (r.enabled === false ? "Disabled" : "Enabled"), label: "Status" },
   ];
 
+  // Exports the list shown below (the scheduled-report definitions) as a spreadsheet.
   const handleExportAll = () => {
-    exportToExcel(datedFilename("reports"), filteredReports, reportColumns);
+    exportToExcel(datedFilename("scheduled-reports"), filteredReports, reportColumns);
   };
 
-  const handleDownloadReport = (report: Report) => {
-    exportToCsv(datedFilename(report.title.replace(/\s+/g, "-").toLowerCase()), [report], reportColumns);
+  // Really generates the report from live data (POST /api/reports/generate) and downloads its CSV.
+  const handleGenerateReport = async (report: Report) => {
+    setGeneratingId(report.id);
+    try {
+      const result = await apiFetch("/api/reports/generate", {
+        method: "POST",
+        body: JSON.stringify({
+          type: typeOf(report) || "SUMMARY",
+          ...(report.centerId ? { centerId: report.centerId } : {}),
+        }),
+      });
+      if (!result?.csv) {
+        alert("The report was generated but returned no data to download.");
+        return;
+      }
+      const blob = new Blob(["\uFEFF" + result.csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = result.filename || `${datedFilename((typeOf(report) || "report").toLowerCase())}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      alert(err?.message || "Failed to generate report");
+    } finally {
+      setGeneratingId(null);
+    }
   };
 
   const getTypeColor = (type: string) => {
     switch (type) {
-      case "academic": return "bg-blue-100 text-blue-800";
-      case "financial": return "bg-green-100 text-green-800";
-      case "operational": return "bg-purple-100 text-purple-800";
-      case "hr": return "bg-orange-100 text-orange-800";
-      case "marketing": return "bg-pink-100 text-pink-800";
+      case "SUMMARY": return "bg-blue-100 text-blue-800";
+      case "STUDENTS": return "bg-green-100 text-green-800";
+      case "TEACHERS": return "bg-purple-100 text-purple-800";
+      case "ENROLLMENTS": return "bg-orange-100 text-orange-800";
       default: return "bg-gray-100 text-gray-800";
     }
   };
@@ -107,7 +150,7 @@ export default function DirectorReportsPage() {
 
   const filteredReports = activeType === "all" 
     ? reports 
-    : reports.filter(r => r.type === activeType);
+    : reports.filter(r => typeOf(r) === activeType);
 
   if (loading) {
     return (
@@ -130,7 +173,7 @@ export default function DirectorReportsPage() {
             ← Back to Dashboard
           </Link>
           <button onClick={handleExportAll} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">
-            + Generate Report
+            📥 Export List
           </button>
         </div>
       </div>
@@ -156,7 +199,7 @@ export default function DirectorReportsPage() {
       {/* Report Type Filters */}
       <div className="bg-white rounded-xl shadow p-4">
         <div className="flex gap-2 flex-wrap">
-          {["all", "academic", "financial", "operational", "hr", "marketing"].map((type) => (
+          {["all", ...REPORT_TYPES].map((type) => (
             <button
               key={type}
               onClick={() => setActiveType(type)}
@@ -164,7 +207,7 @@ export default function DirectorReportsPage() {
                 activeType === type ? "bg-blue-600 text-white" : "bg-gray-100 hover:bg-gray-200"
               }`}
             >
-              {type.charAt(0).toUpperCase() + type.slice(1)}
+              {titleCase(type)}
             </button>
           ))}
         </div>
@@ -173,44 +216,54 @@ export default function DirectorReportsPage() {
       {/* Reports List */}
       <div className="bg-white rounded-xl shadow">
         <div className="p-6">
-          <h3 className="text-lg font-bold mb-4">Available Reports</h3>
+          <h3 className="text-lg font-bold mb-4">Scheduled Reports</h3>
           <div className="space-y-3">
-            {filteredReports.map((report) => (
-              <div key={report.id} className="flex items-center justify-between p-4 border rounded-lg hover:bg-gray-50">
-                <div className="flex items-center gap-4">
-                  <div className="text-3xl">
-                    {report.type === "academic" ? "📚" : 
-                     report.type === "financial" ? "💰" :
-                     report.type === "operational" ? "⚙️" :
-                     report.type === "hr" ? "👥" : "📢"}
-                  </div>
-                  <div>
-                    <h4 className="font-medium">{report.title}</h4>
-                    <div className="flex items-center gap-3 text-sm text-gray-500">
-                      <span>{report.period}</span>
-                      <span>•</span>
-                      <span>Generated: {new Date(report.generatedDate).toLocaleDateString()}</span>
+            {filteredReports.length === 0 && (
+              <p className="text-sm text-gray-500 py-6 text-center">No scheduled reports.</p>
+            )}
+            {filteredReports.map((report) => {
+              const type = typeOf(report);
+              return (
+                <div key={report.id} className="flex items-center justify-between p-4 border rounded-lg hover:bg-gray-50">
+                  <div className="flex items-center gap-4">
+                    <div className="text-3xl">
+                      {type === "STUDENTS" ? "👨‍🎓" :
+                       type === "TEACHERS" ? "👥" :
+                       type === "ENROLLMENTS" ? "📚" : "📊"}
+                    </div>
+                    <div>
+                      <h4 className="font-medium">{report.name || "—"}</h4>
+                      <div className="flex items-center gap-3 text-sm text-gray-500 flex-wrap">
+                        <span>{titleCase(report.frequency)}</span>
+                        <span>•</span>
+                        <span>Next run: {formatDateTime(report.nextRun)}</span>
+                        <span>•</span>
+                        <span>Last run: {formatDateTime(report.lastRun)}</span>
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className={`px-3 py-1 rounded-full text-xs ${getTypeColor(report.type)}`}>
-                    {report.type.toUpperCase()}
-                  </span>
-                  {report.status === "ready" ? (
-                    <button onClick={() => handleDownloadReport(report)} className="px-4 py-2 bg-green-100 text-green-700 rounded-lg hover:bg-green-200 flex items-center gap-2">
-                      <span>📥</span> Download
+                  <div className="flex items-center gap-3">
+                    {type && (
+                      <span className={`px-3 py-1 rounded-full text-xs ${getTypeColor(type)}`}>
+                        {type}
+                      </span>
+                    )}
+                    <span className={`px-3 py-1 rounded-full text-xs ${
+                      report.enabled === false ? "bg-gray-100 text-gray-600" : "bg-green-100 text-green-700"
+                    }`}>
+                      {report.enabled === false ? "Disabled" : "Enabled"}
+                    </span>
+                    <button
+                      onClick={() => handleGenerateReport(report)}
+                      disabled={generatingId === report.id}
+                      className="px-4 py-2 bg-green-100 text-green-700 rounded-lg hover:bg-green-200 flex items-center gap-2 disabled:opacity-50"
+                    >
+                      <span>📥</span> {generatingId === report.id ? "Generating…" : "Generate now"}
                     </button>
-                  ) : report.status === "generating" ? (
-                    <button disabled className="px-4 py-2 bg-gray-100 text-gray-500 rounded-lg flex items-center gap-2">
-                      <span className="animate-spin">⏳</span> Generating...
-                    </button>
-                  ) : (
-                    <span className="px-3 py-1 text-sm text-gray-500">Generating…</span>
-                  )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </div>

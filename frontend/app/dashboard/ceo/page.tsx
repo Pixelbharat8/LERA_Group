@@ -155,9 +155,12 @@ export default function CEODashboard() {
                     <td className="px-4 py-2 text-gray-600">{s.studentCode || "-"}</td>
                     <td className="px-4 py-2 text-gray-600">{s.email || "-"}</td>
                     <td className="px-4 py-2">
-                      <span className={`px-2 py-1 rounded text-xs ${
-                        s.status === "ACTIVE" || s.isActive !== false ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
-                      }`}>{s.status === "ACTIVE" || s.isActive !== false ? t("active") : t("inactive")}</span>
+                      {/* Student has `status` (no isActive field — that made every row "Active"). */}
+                      {s.status ? (
+                        <span className={`px-2 py-1 rounded text-xs ${
+                          String(s.status).toUpperCase() === "ACTIVE" ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
+                        }`}>{String(s.status).toUpperCase() === "ACTIVE" ? t("active") : t("inactive")}</span>
+                      ) : "—"}
                     </td>
                     <td className="px-4 py-2 text-gray-500 text-sm">{s.createdAt ? new Date(s.createdAt).toLocaleDateString() : "-"}</td>
                   </tr>

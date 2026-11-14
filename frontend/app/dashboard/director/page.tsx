@@ -12,11 +12,16 @@ export default function DirectorDashboard() {
   const { t } = useLanguage();
   const [user, setUser] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [statsData, setStatsData] = useState({
+  const [statsData, setStatsData] = useState<{
+    totalCenters: number;
+    totalStudents: number;
+    totalStaff: number;
+    totalRevenue: number | null;
+  }>({
     totalCenters: 0,
     totalStudents: 0,
     totalStaff: 0,
-    totalRevenue: 0,
+    totalRevenue: null,
   });
 
   const quickActions = [
@@ -37,21 +42,27 @@ export default function DirectorDashboard() {
 
   const fetchDashboardData = async () => {
     try {
-      const [centers, students, users, paymentsData, enrollmentsData] = await Promise.all([
+      const [centers, students, users, finance] = await Promise.all([
         apiFetch("/api/centers").catch(() => []),
         apiFetch("/api/students").catch(() => []),
         apiFetch("/api/users").catch(() => []),
-        apiFetch("/api/payments").catch(() => []),
-        apiFetch("/api/enrollments").catch(() => []),
+        apiFetch("/api/finance/dashboard").catch(() => null),
       ]);
 
       const centerCount = Array.isArray(centers) ? centers.length : 0;
       const studentCount = Array.isArray(students) ? students.length : 0;
-      const staffCount = Array.isArray(users) ? users.length : 0;
-      const paymentList = Array.isArray(paymentsData) ? paymentsData : [];
-      const totalRevenue = paymentList
-        .filter((p: any) => p.status === "COMPLETED")
-        .reduce((sum: number, p: any) => sum + (parseFloat(p.amount) || 0), 0);
+      // Staff = every role except students, parents and guests (same rule as the centre pages).
+      const staffCount = Array.isArray(users)
+        ? users.filter((u: any) => {
+            const role = String(u.roleName || u.role || "").toUpperCase();
+            return !!role && !["STUDENT", "PARENT", "GUEST"].includes(role);
+          }).length
+        : 0;
+      // This month's revenue from the backend (was the all-time COMPLETED sum under a "monthly" label).
+      const totalRevenue: number | null =
+        finance && finance.thisMonthRevenue != null && !isNaN(Number(finance.thisMonthRevenue))
+          ? Number(finance.thisMonthRevenue)
+          : null;
 
       setStatsData({
         totalCenters: centerCount,
@@ -76,7 +87,7 @@ export default function DirectorDashboard() {
     { label: t("totalCenters"), value: statsData.totalCenters.toString(), icon: "🏢", color: "bg-blue-500", href: "/dashboard/director/centers" },
     { label: t("totalStudents"), value: statsData.totalStudents.toLocaleString(), icon: "👨‍🎓", color: "bg-green-500", href: "/dashboard/academy/students" },
     { label: t("totalStaff"), value: statsData.totalStaff.toString(), icon: "👥", color: "bg-purple-500", href: "/dashboard/director/staff" },
-    { label: t("monthlyRevenue"), value: formatCurrency(statsData.totalRevenue), icon: "💰", color: "bg-yellow-500", href: "/dashboard/finance" },
+    { label: t("monthlyRevenue"), value: statsData.totalRevenue === null ? "—" : formatCurrency(statsData.totalRevenue), icon: "💰", color: "bg-yellow-500", href: "/dashboard/finance" },
   ];
 
   if (loading) {

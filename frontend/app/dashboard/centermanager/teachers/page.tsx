@@ -42,29 +42,21 @@ export default function CenterManagerTeachersPage() {
       const data = await apiFetch(`/api/teachers${centerId ? `?centerId=${centerId}` : ""}`);
       const teachersList = Array.isArray(data) ? data : [];
       
-      // The teacher record already carries displayName; only fall back to the identity
-      // service when it is blank. UserDTO's field is `fullname` (one word) — reading
-      // `fullName` here left every teacher card headed by its teacher code instead of a name.
-      const teachersWithNames = await Promise.all(
-        teachersList.map(async (teacher: Teacher) => {
-          if (teacher.displayName) {
-            return { ...teacher, fullName: teacher.displayName };
-          }
-          if (teacher.userId) {
-            try {
-              const user = await apiFetch(`/api/users/${teacher.userId}`);
-              return {
-                ...teacher,
-                fullName: user.fullname || "",
-                email: teacher.email || user.email || ""
-              };
-            } catch {
-              return teacher;
-            }
-          }
-          return teacher;
-        })
+      // Teacher.email is not stored on the teacher row — it lives on the linked user. Load the
+      // centre's users once and resolve name + email by userId. UserDTO's name field is
+      // `fullname` (one word).
+      const users = await apiFetch(`/api/users${centerId ? `?centerId=${centerId}` : ""}`).catch(() => []);
+      const userById = new Map<string, any>(
+        (Array.isArray(users) ? users : []).map((u: any) => [String(u.id), u])
       );
+      const teachersWithNames = teachersList.map((teacher: Teacher) => {
+        const user = teacher.userId ? userById.get(String(teacher.userId)) : null;
+        return {
+          ...teacher,
+          fullName: teacher.displayName || user?.fullname || "",
+          email: teacher.email || user?.email || ""
+        };
+      });
 
       setTeachers(teachersWithNames);
     } catch (err) {
@@ -143,7 +135,7 @@ export default function CenterManagerTeachersPage() {
                 <div className="flex-1">
                   <h3 className="font-bold">{teacher.fullName || teacher.displayName || teacher.teacherCode}</h3>
                   <p className="text-sm text-gray-500">{teacher.specialization || "No specialization"}</p>
-                  <p className="text-xs text-gray-400">{teacher.email || "—"}</p>
+                  {teacher.email && <p className="text-xs text-gray-400">{teacher.email}</p>}
                 </div>
                 <span className={`px-2 py-1 text-xs rounded-full ${
                   teacher.status === "ACTIVE" ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"

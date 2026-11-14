@@ -26,6 +26,31 @@ import java.util.UUID;
 public class ParentTeacherMeetingController {
 
     private final ParentTeacherMeetingRepository parentTeacherMeetingRepository;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
+    private static final Set<String> CENTRE_STAFF = Set.of("CENTER_MANAGER", "CENTER_ADMIN");
+
+    /**
+     * A meeting row has no centre of its own, so centre managers could neither list nor answer the
+     * requests of their own parents (the parent-communications screen was permanently empty for
+     * them). The meeting belongs to the centre of the student it is about.
+     */
+    private List<UUID> centreStudentIds(AuthUser user) {
+        if (user == null || user.getCenterId() == null || user.getRoleName() == null
+                || !CENTRE_STAFF.contains(user.getRoleName().toUpperCase())) {
+            return List.of();
+        }
+        return jdbcTemplate.queryForList(
+                "SELECT id FROM students WHERE center_id = ?", UUID.class, user.getCenterId());
+    }
+
+    private void assertCanAccess(AuthUser user, ParentTeacherMeeting meeting) {
+        if (meeting != null && meeting.getStudentId() != null
+                && centreStudentIds(user).contains(meeting.getStudentId())) {
+            return;
+        }
+        ConnectSecurity.assertCanAccessMeeting(user, meeting);
+    }
 
     @GetMapping
     public ResponseEntity<List<ParentTeacherMeeting>> getAll(
@@ -67,6 +92,12 @@ public class ParentTeacherMeetingController {
         }
         Set<UUID> seen = new HashSet<>();
         List<ParentTeacherMeeting> merged = new ArrayList<>();
+        List<UUID> centreStudents = centreStudentIds(authUser);
+        if (!centreStudents.isEmpty()) {
+            for (ParentTeacherMeeting m : parentTeacherMeetingRepository.findByStudentIdIn(centreStudents)) {
+                if (seen.add(m.getId())) merged.add(m);
+            }
+        }
         for (ParentTeacherMeeting m : parentTeacherMeetingRepository.findByParentId(self)) {
             if (seen.add(m.getId())) merged.add(m);
         }
@@ -85,7 +116,7 @@ public class ParentTeacherMeetingController {
             @AuthenticationPrincipal AuthUser authUser) {
         return parentTeacherMeetingRepository.findById(id)
                 .map(m -> {
-                    ConnectSecurity.assertCanAccessMeeting(authUser, m);
+                    assertCanAccess(authUser, m);
                     return ResponseEntity.ok(m);
                 })
                 .orElse(ResponseEntity.notFound().build());
@@ -138,7 +169,7 @@ public class ParentTeacherMeetingController {
             @Valid @RequestBody ParentTeacherMeeting details,
             @AuthenticationPrincipal AuthUser authUser) {
         return parentTeacherMeetingRepository.findById(id).map(meeting -> {
-            ConnectSecurity.assertCanAccessMeeting(authUser, meeting);
+            assertCanAccess(authUser, meeting);
             if (details.getStatus() != null) meeting.setStatus(details.getStatus());
             if (details.getTeacherNotes() != null) meeting.setTeacherNotes(details.getTeacherNotes());
             return ResponseEntity.ok(parentTeacherMeetingRepository.save(meeting));
@@ -151,6 +182,7 @@ public class ParentTeacherMeetingController {
             @AuthenticationPrincipal AuthUser authUser) {
         return parentTeacherMeetingRepository.findById(id)
                 .map(m -> {
+                    // Deleting stays with participants and org-wide roles; centre staff answer, they do not erase.
                     ConnectSecurity.assertCanAccessMeeting(authUser, m);
                     parentTeacherMeetingRepository.deleteById(id);
                     return ResponseEntity.noContent().<Void>build();

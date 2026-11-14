@@ -70,6 +70,16 @@ public class CourseController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','CHAIRMAN','CEO','DIRECTOR','CENTER_MANAGER','ACADEMIC_MANAGER')")
     public ResponseEntity<CourseProgram> updateCourse(@PathVariable UUID id, @Valid @RequestBody CourseProgram courseDetails) {
         return courseProgramRepository.findById(id).map(course -> {
+            // code and durationWeeks are editable in the UI but were silently dropped here.
+            String newCode = courseDetails.getCode();
+            if (newCode != null && !newCode.isBlank() && !newCode.equals(course.getCode())) {
+                // code is unique — refuse a clash the same way create does, rather than a 500.
+                if (courseProgramRepository.existsByCode(newCode)) {
+                    return ResponseEntity.badRequest().<CourseProgram>build();
+                }
+                course.setCode(newCode);
+            }
+            if (courseDetails.getDurationWeeks() != null) course.setDurationWeeks(courseDetails.getDurationWeeks());
             if (courseDetails.getName() != null) course.setName(courseDetails.getName());
             if (courseDetails.getNameVi() != null) course.setNameVi(courseDetails.getNameVi());
             if (courseDetails.getDescription() != null) course.setDescription(courseDetails.getDescription());

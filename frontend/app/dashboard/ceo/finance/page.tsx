@@ -67,7 +67,7 @@ export default function CEOFinancePage() {
   const fetchFinancialData = async () => {
     try {
       setLoading(true);
-      const [revenueData, expenseData, centerData, paymentsData, enrollmentsData, studentsData, invoiceData] =
+      const [revenueData, expenseData, centerData, paymentsData, enrollmentsData, studentsData, invoiceData, classData] =
         await Promise.all([
           apiFetch(`/api/finance/revenue?period=${selectedPeriod}&year=${selectedYear}`).catch(() => null),
           apiFetch(`/api/finance/expenses?period=${selectedPeriod}&year=${selectedYear}`).catch(() => null),
@@ -77,6 +77,8 @@ export default function CEOFinancePage() {
           apiFetch("/api/students").catch(() => []),
           // Outstanding is what customers still owe, which lives on invoices — see below.
           apiFetch("/api/invoices").catch(() => []),
+          // An enrolment only carries studentId/classId; the class names its course programme.
+          apiFetch("/api/classes").catch(() => []),
         ]);
 
       const centers = Array.isArray(centerData) ? centerData : [];
@@ -164,9 +166,17 @@ export default function CEOFinancePage() {
       });
 
       // Course popularity by enrolment count (no fabricated per-course revenue).
+      // Enrolment -> class -> programme name (the class's own name if it has no programme).
+      // Enrolments whose class cannot be resolved are left out rather than lumped under a
+      // made-up "Unknown Course".
+      const classById = new Map<string, any>(
+        (Array.isArray(classData) ? classData : []).map((c: any) => [String(c.id), c])
+      );
       const courseMap: Record<string, { name: string; students: number }> = {};
       enrollments.forEach((e: any) => {
-        const name = e.courseName || e.course?.name || e.programName || "Unknown Course";
+        const cls = e.classId ? classById.get(String(e.classId)) : null;
+        const name = cls?.programName || cls?.name;
+        if (!name) return;
         (courseMap[name] ||= { name, students: 0 }).students++;
       });
       const topCourses = Object.values(courseMap).sort((a, b) => b.students - a.students).slice(0, 5);

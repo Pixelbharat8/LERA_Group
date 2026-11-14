@@ -14,28 +14,32 @@ export default function CenterManagerDashboard() {
   const [loading, setLoading] = useState(true);
   const [permissions, setPermissions] = useState<string[]>([]);
   const [centerInfo, setCenterInfo] = useState<{ id: string; name: string } | null>(null);
-  const [statsData, setStatsData] = useState({
+  const [statsData, setStatsData] = useState<{
+    students: number; teachers: number; classesToday: number; monthlyRevenue: number | null;
+    courses: number; enrollments: number; attendance: number; leaves: number;
+  }>({
     students: 0,
     teachers: 0,
     classesToday: 0,
-    monthlyRevenue: 0,
+    monthlyRevenue: null,
     courses: 0,
     enrollments: 0,
     attendance: 0,
     leaves: 0,
   });
 
-  // Dynamic quick actions based on permissions
+  // Dynamic quick actions based on permissions. Keys must be real UserPermissionDTO fields —
+  // there is no classrooms/enrollments/leave permission, so those use the nearest real key.
   const allQuickActions = [
     { label: "Students", href: "/dashboard/centermanager/students", icon: "👨‍🎓", color: "bg-blue-600", permission: "students" },
     { label: "Teachers", href: "/dashboard/centermanager/teachers", icon: "👨‍🏫", color: "bg-green-600", permission: "teachers" },
     { label: "Classes", href: "/dashboard/centermanager/classes", icon: "📚", color: "bg-purple-600", permission: "classes" },
     { label: "Courses", href: "/dashboard/academy/courses", icon: "📖", color: "bg-indigo-600", permission: "courses" },
-    { label: "Classrooms", href: "/dashboard/academy/classrooms", icon: "🏫", color: "bg-teal-600", permission: "classrooms" },
-    { label: "Enrollments", href: "/dashboard/academy/enrollments", icon: "📝", color: "bg-cyan-600", permission: "enrollments" },
+    { label: "Classrooms", href: "/dashboard/academy/classrooms", icon: "🏫", color: "bg-teal-600", permission: "classes" },
+    { label: "Enrollments", href: "/dashboard/academy/enrollments", icon: "📝", color: "bg-cyan-600", permission: "students" },
     { label: "Payments", href: "/dashboard/payments", icon: "💰", color: "bg-yellow-600", permission: "payments" },
     { label: "Attendance", href: "/dashboard/attendance", icon: "📋", color: "bg-orange-600", permission: "attendance" },
-    { label: "Leave Requests", href: "/dashboard/attendance/leave-approvals", icon: "🏖️", color: "bg-pink-600", permission: "leave" },
+    { label: "Leave Requests", href: "/dashboard/attendance/leave-approvals", icon: "🏖️", color: "bg-pink-600", permission: "attendance" },
     { label: "Users", href: "/dashboard/superadmin/users", icon: "👥", color: "bg-gray-600", permission: "users" },
     { label: "Centers", href: "/dashboard/superadmin/centers", icon: "🏢", color: "bg-emerald-600", permission: "centers" },
     { label: "Reports", href: "/dashboard/reports", icon: "📊", color: "bg-red-600", permission: "reports" },
@@ -158,13 +162,13 @@ export default function CenterManagerDashboard() {
         }
       }
       
-      const [students, teachers, classes, courses, enrollments, payments] = await Promise.all([
+      const [students, teachers, classes, courses, enrollments, finance] = await Promise.all([
         apiFetch(`/api/students${centerFilter}`).catch(() => []),
         apiFetch(`/api/teachers${centerFilter}`).catch(() => []),
         apiFetch(`/api/classes${centerFilter}`).catch(() => []),
-        apiFetch(`/api/courses${centerFilter}`).catch(() => []),
+        apiFetch(`/api/courses?size=1000`).catch(() => []), // programmes are not centre-scoped; list is paged
         apiFetch(`/api/enrollments${centerFilter}`).catch(() => []),
-        apiFetch(`/api/payments${centerFilter}`).catch(() => []),
+        apiFetch(`/api/finance/dashboard${centerFilter}`).catch(() => null),
       ]);
 
       const studentCount = Array.isArray(students) ? students.length : 0;
@@ -172,10 +176,11 @@ export default function CenterManagerDashboard() {
       const classCount = Array.isArray(classes) ? classes.length : 0;
       const courseCount = Array.isArray(courses) ? courses.length : 0;
       const enrollmentCount = Array.isArray(enrollments) ? enrollments.length : 0;
-      const paymentList = Array.isArray(payments) ? payments : [];
-      const centerRevenue = paymentList
-        .filter((p: any) => p.status === "COMPLETED")
-        .reduce((sum: number, p: any) => sum + (parseFloat(p.amount) || 0), 0);
+      // This month's revenue from the backend (was the all-time COMPLETED sum under a "monthly" label).
+      const centerRevenue: number | null =
+        finance && finance.thisMonthRevenue != null && !isNaN(Number(finance.thisMonthRevenue))
+          ? Number(finance.thisMonthRevenue)
+          : null;
 
       setStatsData({
         students: studentCount,
@@ -216,10 +221,10 @@ export default function CenterManagerDashboard() {
   const allStats = [
     { label: "Students", value: statsData.students.toLocaleString(), icon: "👨‍🎓", color: "bg-blue-500", permission: "students" },
     { label: "Teachers", value: statsData.teachers.toString(), icon: "👨‍🏫", color: "bg-green-500", permission: "teachers" },
-    { label: "Classes Today", value: statsData.classesToday.toString(), icon: "📚", color: "bg-purple-500", permission: "classes" },
+    { label: "Classes", value: statsData.classesToday.toString(), icon: "📚", color: "bg-purple-500", permission: "classes" },
     { label: "Courses", value: statsData.courses.toString(), icon: "📖", color: "bg-indigo-500", permission: "courses" },
-    { label: "Enrollments", value: statsData.enrollments.toString(), icon: "📝", color: "bg-cyan-500", permission: "enrollments" },
-    { label: "Monthly Revenue", value: formatCurrency(statsData.monthlyRevenue), icon: "💰", color: "bg-yellow-500", permission: "payments" },
+    { label: "Enrollments", value: statsData.enrollments.toString(), icon: "📝", color: "bg-cyan-500", permission: "students" },
+    { label: "Monthly Revenue", value: statsData.monthlyRevenue === null ? "—" : formatCurrency(statsData.monthlyRevenue), icon: "💰", color: "bg-yellow-500", permission: "payments" },
   ];
 
   const stats = allStats.filter(stat => allowed(stat.permission)).slice(0, 4); // Show max 4 stats

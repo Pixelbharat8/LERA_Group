@@ -47,7 +47,8 @@ public class NotificationController {
         List<Notification> userNotifications =
                 notificationRepository.findByUserIdOrderByCreatedAtDesc(effectiveUser);
         // Get broadcast notifications (user_id is NULL)
-        List<Notification> broadcastNotifications = notificationRepository.findByUserIdIsNullOrderByCreatedAtDesc();
+        List<Notification> broadcastNotifications = withoutBroadcastLogs(
+                notificationRepository.findByUserIdIsNullOrderByCreatedAtDesc());
         
         // Combine and sort by createdAt desc
         List<Notification> allNotifications = new ArrayList<>();
@@ -67,7 +68,8 @@ public class NotificationController {
         List<Notification> userNotifications =
                 notificationRepository.findByUserIdAndIsReadOrderByCreatedAtDesc(effectiveUser, false);
         // Get broadcast unread notifications
-        List<Notification> broadcastNotifications = notificationRepository.findByUserIdIsNullAndIsReadOrderByCreatedAtDesc(false);
+        List<Notification> broadcastNotifications = withoutBroadcastLogs(
+                notificationRepository.findByUserIdIsNullAndIsReadOrderByCreatedAtDesc(false));
         
         // Combine and sort
         List<Notification> allNotifications = new ArrayList<>();
@@ -84,7 +86,8 @@ public class NotificationController {
             @AuthenticationPrincipal AuthUser authUser) {
         UUID effectiveUser = ConnectSecurity.effectiveNotificationUserId(authUser, userId);
         long userCount = notificationRepository.countByUserIdAndIsRead(effectiveUser, false);
-        long broadcastCount = notificationRepository.countByUserIdIsNullAndIsRead(false);
+        long broadcastCount = withoutBroadcastLogs(
+                notificationRepository.findByUserIdIsNullAndIsReadOrderByCreatedAtDesc(false)).size();
         return ResponseEntity.ok(Map.of("count", userCount + broadcastCount));
     }
     
@@ -107,18 +110,45 @@ public class NotificationController {
                 notification.getMessageVi(),
                 notification.getType(),
                 notification.getReferenceType(),
-                notification.getReferenceId());
-        // Honour caller-supplied "isRead"/"centerId" if they were set.
+                notification.getReferenceId(),
+                resolveCenterId(authUser, notification));
+        // Honour caller-supplied "isRead" if it was set.
         if (notification.getIsRead() != null && notification.getIsRead()) {
             saved.setIsRead(true);
             saved.setReadAt(LocalDateTime.now());
             notificationRepository.save(saved);
         }
-        if (notification.getCenterId() != null) {
-            saved.setCenterId(notification.getCenterId());
-            notificationRepository.save(saved);
-        }
         return ResponseEntity.ok(saved);
+    }
+
+    /**
+     * Centre a new notification belongs to. A caller-supplied centerId wins (unchanged behaviour).
+     * Parents and students never send one, so their messages/meeting requests used to be saved
+     * with no centre and the centre inbox could not find them — fall back to the sender's own
+     * centre from the JWT. Staff-originated notifications are left as the caller sent them.
+     */
+    private static UUID resolveCenterId(AuthUser authUser, Notification notification) {
+        if (notification.getCenterId() != null) {
+            return notification.getCenterId();
+        }
+        String role = authUser == null || authUser.getRoleName() == null
+                ? "" : authUser.getRoleName().toUpperCase();
+        if ("PARENT".equals(role) || "STUDENT".equals(role)) {
+            return authUser.getCenterId();
+        }
+        return null;
+    }
+
+    /**
+     * Rows written by {@code POST /api/broadcasts} with referenceType
+     * {@link BroadcastController#LOG_REFERENCE_TYPE} are the sender's history record of a
+     * broadcast whose recipients each got their own notification — they must not also be
+     * delivered to every user as an org-wide broadcast.
+     */
+    private static List<Notification> withoutBroadcastLogs(List<Notification> broadcasts) {
+        return broadcasts.stream()
+                .filter(n -> !BroadcastController.LOG_REFERENCE_TYPE.equals(n.getReferenceType()))
+                .toList();
     }
 
     @PostMapping("/bulk")
@@ -132,7 +162,8 @@ public class NotificationController {
             saved.add(notificationService.createNotification(
                     n.getUserId(), n.getTitle(), n.getTitleVi(),
                     n.getMessage(), n.getMessageVi(),
-                    n.getType(), n.getReferenceType(), n.getReferenceId()));
+                    n.getType(), n.getReferenceType(), n.getReferenceId(),
+                    resolveCenterId(authUser, n)));
         }
         return ResponseEntity.ok(saved);
     }

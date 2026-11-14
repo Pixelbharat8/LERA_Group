@@ -6,13 +6,15 @@ import { apiFetch } from "../../../../lib/api";
 
 interface StaffMember {
   id: string;
+  // users.id when the person has a login (profile pages are keyed on it).
+  userId?: string;
   fullname: string;
   email: string;
   phone?: string;
   role: string;
   department?: string;
   center?: string;
-  status: "active" | "inactive" | "on_leave";
+  status: string;
   joinDate?: string;
   avatar?: string;
 }
@@ -38,40 +40,47 @@ export default function DirectorStaffPage() {
       ]);
 
       const allStaff: StaffMember[] = [];
-      
-      if (Array.isArray(users)) {
-        users.forEach((u: any) => {
-          allStaff.push({
-            id: u.id,
-            fullname: u.fullname || [u.firstName, u.lastName].filter(Boolean).join(" ") || u.email,
-            email: u.email,
-            phone: u.phone,
-            role: u.roleName || "STAFF",
-            department: u.departmentName || "General",
-            center: u.centerName || "Main Center",
-            status: u.status?.toLowerCase() || "active",
-            joinDate: u.createdAt || u.joinDate,
-          });
-        });
-      }
+      const NON_STAFF_ROLES = ["STUDENT", "PARENT", "GUEST"];
+      const userList: any[] = Array.isArray(users) ? users : [];
+      const teacherList: any[] = Array.isArray(teachers) ? teachers : (teachers?.content || []);
+      // Teacher profile rows are keyed to their login by userId (Teacher.email is not stored).
+      const teacherByUserId = new Map<string, any>(
+        teacherList.filter((t: any) => t.userId).map((t: any) => [String(t.userId), t])
+      );
+      const userIds = new Set<string>(userList.map((u: any) => String(u.id)));
 
-      if (Array.isArray(teachers)) {
-        teachers.forEach((t: any) => {
-          if (!allStaff.find(s => s.email === t.email)) {
-            allStaff.push({
-              id: t.id,
-              fullname: t.fullname || [t.firstName, t.lastName].filter(Boolean).join(" ") || t.email,
-              email: t.email,
-              phone: t.phone,
-              role: "TEACHER",
-              department: "Academic",
-              center: t.centerName || "Main Center",
-              status: t.status?.toLowerCase() || "active",
-              joinDate: t.createdAt,
-            });
-          }
+      // Staff = every user whose role is not student / parent / guest.
+      userList.forEach((u: any) => {
+        const role = String(u.roleName || "").toUpperCase();
+        if (!role || NON_STAFF_ROLES.includes(role)) return;
+        const teacher = teacherByUserId.get(String(u.id));
+        allStaff.push({
+          id: u.id,
+          userId: u.id,
+          fullname: u.fullname || teacher?.displayName || u.email || "",
+          email: u.email || "",
+          phone: u.phone || teacher?.phone,
+          role,
+          department: u.departmentName || undefined,
+          center: u.centerName || undefined,
+          status: (u.status || teacher?.status || "").toLowerCase(),
+          joinDate: u.createdAt || teacher?.createdAt,
         });
-      }
+      });
+
+      // Teacher records with no matching login are still staff; show what the record really has.
+      teacherList.forEach((t: any) => {
+        if (t.userId && userIds.has(String(t.userId))) return;
+        allStaff.push({
+          id: t.id,
+          fullname: t.displayName || "",
+          email: t.email || "",
+          phone: t.phone,
+          role: "TEACHER",
+          status: (t.status || "").toLowerCase(),
+          joinDate: t.createdAt,
+        });
+      });
 
       if (allStaff.length === 0) {
         setStaff([]);
@@ -89,7 +98,7 @@ export default function DirectorStaffPage() {
     switch (role) {
       case "CENTER_MANAGER": return "bg-purple-100 text-purple-800";
       case "TEACHER": return "bg-blue-100 text-blue-800";
-      case "TA": return "bg-indigo-100 text-indigo-800";
+      case "TEACHING_ASSISTANT": return "bg-indigo-100 text-indigo-800";
       case "ACCOUNTANT": return "bg-green-100 text-green-800";
       case "HR": return "bg-orange-100 text-orange-800";
       default: return "bg-gray-100 text-gray-800";
@@ -239,21 +248,21 @@ export default function DirectorStaffPage() {
                       {(member.fullname || "?").charAt(0)}
                     </div>
                     <div>
-                      <p className="font-medium">{member.fullname}</p>
+                      <p className="font-medium">{member.fullname || "—"}</p>
                       <p className="text-sm text-gray-500">{member.email}</p>
                     </div>
                   </div>
                 </td>
                 <td className="py-4 px-4">
                   <span className={`px-3 py-1 rounded-full text-xs font-medium ${getRoleBadge(member.role)}`}>
-                    {member.role.replace("_", " ")}
+                    {member.role.replace(/_/g, " ")}
                   </span>
                 </td>
-                <td className="py-4 px-4 text-sm">{member.center}</td>
-                <td className="py-4 px-4 text-sm">{member.department}</td>
+                <td className="py-4 px-4 text-sm">{member.center || "—"}</td>
+                <td className="py-4 px-4 text-sm">{member.department || "—"}</td>
                 <td className="py-4 px-4 text-center">
                   <span className={`px-3 py-1 rounded-full text-xs font-medium ${getStatusBadge(member.status)}`}>
-                    {member.status.replace("_", " ").toUpperCase()}
+                    {member.status ? member.status.replace(/_/g, " ").toUpperCase() : "—"}
                   </span>
                 </td>
                 <td className="py-4 px-4 text-center">
@@ -282,7 +291,7 @@ export default function DirectorStaffPage() {
                 <div>
                   <h2 className="text-xl font-bold">{selectedStaff.fullname}</h2>
                   <span className={`px-3 py-1 rounded-full text-xs font-medium ${getRoleBadge(selectedStaff.role)}`}>
-                    {selectedStaff.role.replace("_", " ")}
+                    {selectedStaff.role.replace(/_/g, " ")}
                   </span>
                 </div>
               </div>
@@ -292,7 +301,7 @@ export default function DirectorStaffPage() {
             <div className="space-y-3 mb-6">
               <div className="flex justify-between">
                 <span className="text-gray-600">Email:</span>
-                <span className="font-medium">{selectedStaff.email}</span>
+                <span className="font-medium">{selectedStaff.email || "—"}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-gray-600">Phone:</span>
@@ -300,11 +309,11 @@ export default function DirectorStaffPage() {
               </div>
               <div className="flex justify-between">
                 <span className="text-gray-600">Center:</span>
-                <span className="font-medium">{selectedStaff.center}</span>
+                <span className="font-medium">{selectedStaff.center || "—"}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-gray-600">Department:</span>
-                <span className="font-medium">{selectedStaff.department}</span>
+                <span className="font-medium">{selectedStaff.department || "—"}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-gray-600">Join Date:</span>
@@ -315,24 +324,29 @@ export default function DirectorStaffPage() {
               <div className="flex justify-between">
                 <span className="text-gray-600">Status:</span>
                 <span className={`px-3 py-1 rounded-full text-xs font-medium ${getStatusBadge(selectedStaff.status)}`}>
-                  {selectedStaff.status.replace("_", " ").toUpperCase()}
+                  {selectedStaff.status ? selectedStaff.status.replace(/_/g, " ").toUpperCase() : "—"}
                 </span>
               </div>
             </div>
 
             <div className="flex gap-3">
-              <button
-                onClick={() => { window.location.href = `/dashboard/users/${selectedStaff.id}`; }}
-                className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
-              >
-                View Profile
-              </button>
-              <button
-                onClick={() => { window.location.href = `mailto:${selectedStaff.email}`; }}
-                className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200"
-              >
-                📧 Email
-              </button>
+              {/* Profile pages are keyed on the user id — only offered when the person has a login. */}
+              {selectedStaff.userId && (
+                <button
+                  onClick={() => { window.location.href = `/dashboard/users/${selectedStaff.userId}`; }}
+                  className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+                >
+                  View Profile
+                </button>
+              )}
+              {selectedStaff.email && (
+                <button
+                  onClick={() => { window.location.href = `mailto:${selectedStaff.email}`; }}
+                  className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200"
+                >
+                  📧 Email
+                </button>
+              )}
             </div>
           </div>
         </div>

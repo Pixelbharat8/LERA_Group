@@ -9,7 +9,7 @@ interface AnalyticsData {
     totalStudents: number;
     totalTeachers: number;
     totalClasses: number;
-    retentionRate: number;
+    retentionRate: number | null; // null = no enrolments in the selected range
   };
   centerPerformance: {
     name: string;
@@ -45,7 +45,25 @@ export default function DirectorAnalyticsPage() {
       ]);
       const studentList = Array.isArray(students) ? students : [];
       const classList = Array.isArray(classes) ? classes : [];
-      const enrollmentList = Array.isArray(enrollments) ? enrollments : [];
+      const allEnrollments: any[] = Array.isArray(enrollments) ? enrollments : [];
+
+      // Apply the selected range ("This Month / Quarter / Year") to the enrolment-based figures
+      // by each enrolment's own date. Head-counts (students, teachers, classes) are current state.
+      const now = new Date();
+      const rangeStart =
+        timeRange === "month" ? new Date(now.getFullYear(), now.getMonth(), 1)
+        : timeRange === "quarter" ? new Date(now.getFullYear(), Math.floor(now.getMonth() / 3) * 3, 1)
+        : new Date(now.getFullYear(), 0, 1);
+      const enrolledAt = (e: any) => {
+        const raw = e.enrollmentDate || e.createdAt;
+        const d = raw ? new Date(raw) : null;
+        return d && !isNaN(d.getTime()) ? d : null;
+      };
+      const enrollmentList = allEnrollments.filter((e: any) => {
+        const d = enrolledAt(e);
+        return !!d && d >= rangeStart && d <= now;
+      });
+      const statusOf = (e: any) => String(e.status || "").toUpperCase();
 
       setData({
         overview: {
@@ -53,8 +71,8 @@ export default function DirectorAnalyticsPage() {
           totalTeachers: Array.isArray(teachers) ? teachers.length : 0,
           totalClasses: classList.length,
           retentionRate: enrollmentList.length > 0
-            ? Math.round((enrollmentList.filter((e: any) => e.status === "ACTIVE" || e.status === "active").length / enrollmentList.length) * 100)
-            : 0,
+            ? Math.round((enrollmentList.filter((e: any) => statusOf(e) === "ACTIVE").length / enrollmentList.length) * 100)
+            : null,
         },
         centerPerformance: Array.isArray(centers) && centers.length > 0
           ? centers.map((c: any) => {
@@ -70,16 +88,21 @@ export default function DirectorAnalyticsPage() {
           : [],
         monthlyTrends: (() => {
           const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-          return months.map((m, idx) => {
+          // One bucket per calendar month (year + month) from the range start to this month.
+          const buckets: { year: number; month: number }[] = [];
+          for (let d = new Date(rangeStart); d <= now; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+            buckets.push({ year: d.getFullYear(), month: d.getMonth() });
+          }
+          return buckets.map(({ year, month }) => {
             const monthEnrollments = enrollmentList.filter((e: any) => {
-              const d = new Date(e.enrollmentDate || e.createdAt);
-              return d.getMonth() === idx;
+              const d = enrolledAt(e);
+              return !!d && d.getFullYear() === year && d.getMonth() === month;
             });
             return {
-              month: m,
+              month: months[month],
               enrollments: monthEnrollments.length,
-              completions: monthEnrollments.filter((e: any) => e.status === "COMPLETED" || e.status === "completed").length,
-              dropouts: monthEnrollments.filter((e: any) => e.status === "DROPPED" || e.status === "dropped" || e.status === "CANCELLED").length,
+              completions: monthEnrollments.filter((e: any) => statusOf(e) === "COMPLETED").length,
+              dropouts: monthEnrollments.filter((e: any) => ["WITHDRAWN", "DROPPED", "CANCELLED", "CANCELED"].includes(statusOf(e))).length,
             };
           });
         })(),
@@ -137,7 +160,7 @@ export default function DirectorAnalyticsPage() {
           { label: "Total Students", value: data.overview.totalStudents.toLocaleString(), icon: "👨‍🎓", color: "bg-blue-500" },
           { label: "Total Teachers", value: data.overview.totalTeachers, icon: "👨‍🏫", color: "bg-green-500" },
           { label: "Active Classes", value: data.overview.totalClasses, icon: "📚", color: "bg-purple-500" },
-          { label: "Retention", value: `${data.overview.retentionRate}%`, icon: "🔄", color: "bg-orange-500" },
+          { label: "Retention", value: data.overview.retentionRate === null ? "—" : `${data.overview.retentionRate}%`, icon: "🔄", color: "bg-orange-500" },
         ].map((stat, i) => (
           <div key={i} className="bg-white rounded-xl shadow p-4">
             <div className="flex flex-col items-center text-center">
@@ -181,7 +204,7 @@ export default function DirectorAnalyticsPage() {
         <h3 className="text-lg font-bold mb-4">Monthly Enrollment Trends</h3>
         <div className="space-y-3">
           {data.monthlyTrends.map((item) => {
-            const maxEnrollments = Math.max(...data.monthlyTrends.map(m => m.enrollments));
+            const maxEnrollments = Math.max(1, ...data.monthlyTrends.map(m => m.enrollments));
             const width = (item.enrollments / maxEnrollments) * 100;
             const netGrowth = item.enrollments - item.dropouts;
             

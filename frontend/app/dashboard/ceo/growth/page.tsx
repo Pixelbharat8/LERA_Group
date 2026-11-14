@@ -10,7 +10,7 @@ import { apiFetch } from "../../../../lib/api";
  *  - ad spend:      /api/marketing-campaigns (sum of spentAmount)
  *  - revenue:       /api/payments/summary (totalRevenue)
  *  - students:      /api/students (count)
- *  - renewals:      /api/renewals
+ *  - renewals:      /api/renewals/stats (renewed ÷ closed — the backend's own definition)
  * No fabricated numbers — when a source has no data the KPI shows "—".
  */
 export default function CeoGrowthPage() {
@@ -27,16 +27,18 @@ export default function CeoGrowthPage() {
     setLoading(true);
     const [leadStats, campaigns, pay, students, renewals] = await Promise.all([
       apiFetch("/api/leads/stats", {}, { silent: true }).catch(() => null),
-      apiFetch("/api/marketing-campaigns", {}, { silent: true }).catch(() => []),
+      apiFetch("/api/marketing-campaigns?size=1000", {}, { silent: true }).catch(() => []),
       apiFetch("/api/payments/summary", {}, { silent: true }).catch(() => null),
       apiFetch("/api/students", {}, { silent: true }).catch(() => []),
-      apiFetch("/api/renewals", {}, { silent: true }).catch(() => []),
+      apiFetch("/api/renewals/stats", {}, { silent: true }).catch(() => null),
     ]);
     const adSpend = Array.isArray(campaigns)
       ? campaigns.reduce((s: number, c: any) => s + (Number(c.spentAmount) || 0), 0) : 0;
     const studentCount = Array.isArray(students) ? students.length : Number((students as any)?.totalElements) || 0;
-    const renewList = Array.isArray(renewals) ? renewals : [];
-    const renewed = renewList.filter((r: any) => ["RENEWED", "COMPLETED", "ACTIVE"].includes(String(r.status).toUpperCase())).length;
+    // Renewal rate = renewed ÷ CLOSED renewals (renewed + declined + churned), as the backend
+    // defines it. Dividing by every renewal counted still-open ones as failures.
+    const renewed = Number((renewals as any)?.renewed) || 0;
+    const renewClosed = renewed + (Number((renewals as any)?.declined) || 0) + (Number((renewals as any)?.churned) || 0);
     setD({
       leads: Number(leadStats?.totalCount) || 0,
       contacted: Number(leadStats?.contactedCount) || 0,
@@ -46,7 +48,7 @@ export default function CeoGrowthPage() {
       adSpend,
       revenue: Number(pay?.totalRevenue) || 0,
       students: studentCount,
-      renewTotal: renewList.length,
+      renewTotal: renewClosed,
       renewed,
     });
     setLoading(false);
@@ -70,7 +72,7 @@ export default function CeoGrowthPage() {
     { label: "Lead → enrolment", value: convRate == null ? "—" : `${convRate}%`, sub: `${d.converted} of ${d.leads} leads` },
     { label: "Total leads", value: String(d.leads), sub: `${d.lost} lost` },
     { label: "New enrolments", value: String(d.converted), sub: "converted leads" },
-    { label: "Renewal rate", value: renewRate == null ? "—" : `${renewRate}%`, sub: d.renewTotal ? `${d.renewed} of ${d.renewTotal}` : "no renewal data yet" },
+    { label: "Renewal rate", value: renewRate == null ? "—" : `${renewRate}%`, sub: d.renewTotal ? `${d.renewed} of ${d.renewTotal} closed` : "no closed renewals yet" },
     { label: "Total revenue", value: vnd(d.revenue), sub: "all completed payments" },
   ];
 
@@ -123,7 +125,7 @@ export default function CeoGrowthPage() {
 
           <p className="text-xs text-gray-400">
             CAC = total campaign spend ÷ enrolled leads · LTV = total revenue ÷ students · LTV:CAC = LTV ÷ CAC
-            (target ≥ 3×) · conversion = enrolled ÷ leads · renewal = renewed ÷ total renewals. Plug real
+            (target ≥ 3×) · conversion = enrolled ÷ leads · renewal = renewed ÷ closed renewals (renewed + declined + churned). Plug real
             tuition/LTV on the <Link href="/dashboard/chairman/marketing/roi" className="text-blue-600 hover:underline">ROI page</Link>.
           </p>
         </>

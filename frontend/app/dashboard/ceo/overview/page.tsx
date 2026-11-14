@@ -9,7 +9,7 @@ interface DashboardStats {
   totalTeachers: number;
   totalCenters: number;
   totalClasses: number;
-  totalRevenue: number;
+  totalRevenue: number | null;
   pendingApprovals: number | null;
 }
 
@@ -19,7 +19,7 @@ export default function CEODashboardPage() {
     totalTeachers: 0,
     totalCenters: 0,
     totalClasses: 0,
-    totalRevenue: 0,
+    totalRevenue: null,
     pendingApprovals: null,
   });
   const [loading, setLoading] = useState(true);
@@ -30,24 +30,20 @@ export default function CEODashboardPage() {
 
   const fetchDashboardData = async () => {
     try {
-      const [students, teachers, centers, classes, payments] = await Promise.all([
+      const [students, teachers, centers, classes, finance] = await Promise.all([
         apiFetch("/api/students").catch(() => []),
         apiFetch("/api/teachers").catch(() => []),
         apiFetch("/api/centers").catch(() => []),
         apiFetch("/api/classes").catch(() => []),
-        apiFetch("/api/payments").catch(() => []),
+        apiFetch("/api/finance/dashboard").catch(() => null),
       ]);
 
-      // Monthly revenue = settled payments (the payment service marks them COMPLETED) in this month.
-      const now = new Date();
-      const paymentList = Array.isArray(payments) ? payments : (payments as any)?.content || [];
-      const monthlyRevenue = paymentList
-        .filter((p: any) => (p.status === "COMPLETED" || p.status === "PAID") && p.paidAt)
-        .filter((p: any) => {
-          const d = new Date(p.paidAt);
-          return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
-        })
-        .reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+      // Monthly revenue = the backend's own current-month figure (COMPLETED payments this month).
+      // Bucketing by paidAt here missed payments recorded via the invoice screen, which have none.
+      const monthlyRevenue =
+        finance && finance.thisMonthRevenue != null && !isNaN(Number(finance.thisMonthRevenue))
+          ? Number(finance.thisMonthRevenue)
+          : null;
 
       setStats({
         totalStudents: Array.isArray(students) ? students.length : 0,
@@ -101,7 +97,7 @@ export default function CEODashboardPage() {
         </div>
         <div className="bg-white p-4 rounded-lg shadow border-l-4 border-teal-500">
           <h3 className="text-gray-500 text-xs uppercase">Monthly Revenue</h3>
-          <p className="text-2xl font-bold">{stats.totalRevenue.toLocaleString("vi-VN")} ₫</p>
+          <p className="text-2xl font-bold">{stats.totalRevenue === null ? "—" : `${stats.totalRevenue.toLocaleString("vi-VN")} ₫`}</p>
         </div>
         <div className="bg-white p-4 rounded-lg shadow border-l-4 border-red-500">
           <h3 className="text-gray-500 text-xs uppercase">Pending Approvals</h3>
@@ -169,34 +165,6 @@ export default function CEODashboardPage() {
               <span>Leave Requests</span>
               <span>→</span>
             </Link>
-          </div>
-        </div>
-      </div>
-
-      {/* Recent Activity */}
-      <div className="mt-6 bg-white rounded-lg shadow p-6">
-        <h2 className="text-xl font-bold mb-4">📝 Recent Executive Updates</h2>
-        <div className="space-y-3">
-          <div className="flex items-start gap-3 p-3 bg-green-50 rounded-lg">
-            <span className="text-xl">✅</span>
-            <div>
-              <p className="font-medium">Q4 Revenue Target Achieved</p>
-              <p className="text-sm text-gray-500">Revenue exceeded projections by 8%</p>
-            </div>
-          </div>
-          <div className="flex items-start gap-3 p-3 bg-blue-50 rounded-lg">
-            <span className="text-xl">🏢</span>
-            <div>
-              <p className="font-medium">New Center Expansion Proposal</p>
-              <p className="text-sm text-gray-500">District 7 location under review</p>
-            </div>
-          </div>
-          <div className="flex items-start gap-3 p-3 bg-yellow-50 rounded-lg">
-            <span className="text-xl">⚠️</span>
-            <div>
-              <p className="font-medium">Staff Meeting Scheduled</p>
-              <p className="text-sm text-gray-500">All-hands meeting on Friday 3PM</p>
-            </div>
           </div>
         </div>
       </div>

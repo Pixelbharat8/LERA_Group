@@ -18,6 +18,8 @@ public interface ParentTeacherMeetingRepository extends JpaRepository<ParentTeac
     List<ParentTeacherMeeting> findByParentId(UUID parentId);
     
     List<ParentTeacherMeeting> findByStudentId(UUID studentId);
+
+    List<ParentTeacherMeeting> findByStudentIdIn(java.util.Collection<UUID> studentIds);
     
     @Query("SELECT m FROM ParentTeacherMeeting m WHERE m.teacherId = :teacherId AND m.scheduledAt > :now AND m.status != 'CANCELLED' ORDER BY m.scheduledAt ASC")
     List<ParentTeacherMeeting> findUpcomingByTeacher(@Param("teacherId") UUID teacherId, @Param("now") LocalDateTime now);

@@ -154,6 +154,15 @@ public class AttendanceService {
         return summary;
     }
 
+    /**
+     * Statuses are stored upper case (PRESENT, ABSENT, LATE, EXCUSED). A screen once wrote
+     * "present"/"absent", which every exact-match reader then counted as nothing — normalise on
+     * the way in so that cannot recur. Null stays null (callers apply their own default).
+     */
+    private static String normalizeStatus(String status) {
+        return status == null ? null : status.trim().toUpperCase(java.util.Locale.ROOT);
+    }
+
     @CacheEvict(value = "attendance", allEntries = true)
     @Transactional
     public AttendanceRecord createAttendance(AttendanceRecord record) {
@@ -170,6 +179,7 @@ public class AttendanceService {
                 && attendanceRepository.existsByStudentIdAndSessionId(record.getStudentId(), record.getSessionId())) {
             throw new IllegalStateException("Attendance already marked for this student in this session");
         }
+        record.setStatus(normalizeStatus(record.getStatus()));
         record.setCreatedAt(LocalDateTime.now());
         log.info("Creating attendance record for student: {}", record.getStudentId());
         try {
@@ -202,7 +212,10 @@ public class AttendanceService {
                     return !attendanceRepository.existsByStudentIdAndSessionId(r.getStudentId(), r.getSessionId());
                 })
                 .collect(Collectors.toList());
-        toSave.forEach(r -> r.setCreatedAt(LocalDateTime.now()));
+        toSave.forEach(r -> {
+            r.setStatus(normalizeStatus(r.getStatus()));
+            r.setCreatedAt(LocalDateTime.now());
+        });
         log.info("Creating {} attendance records in bulk ({} skipped as already marked)",
                 toSave.size(), records.size() - toSave.size());
         return attendanceRepository.saveAll(toSave);
@@ -243,7 +256,7 @@ public class AttendanceService {
         if (checkOut != null && !checkOut.isEmpty()) {
             record.setCheckOutTime(LocalDateTime.of(date, LocalTime.parse(checkOut)));
         }
-        if (request.get("status") != null) record.setStatus((String) request.get("status"));
+        if (request.get("status") != null) record.setStatus(normalizeStatus((String) request.get("status")));
         else if (record.getStatus() == null) record.setStatus("PRESENT");
         if (request.get("notes") != null) record.setNotes((String) request.get("notes"));
         return attendanceRepository.save(record);
@@ -252,7 +265,7 @@ public class AttendanceService {
     @Transactional
     public Optional<AttendanceRecord> updateAttendance(UUID id, AttendanceRecord details) {
         return attendanceRepository.findById(id).map(record -> {
-            if (details.getStatus() != null) record.setStatus(details.getStatus());
+            if (details.getStatus() != null) record.setStatus(normalizeStatus(details.getStatus()));
             if (details.getCheckInTime() != null) record.setCheckInTime(details.getCheckInTime());
             if (details.getCheckOutTime() != null) record.setCheckOutTime(details.getCheckOutTime());
             if (details.getNotes() != null) record.setNotes(details.getNotes());

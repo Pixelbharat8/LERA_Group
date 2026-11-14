@@ -56,7 +56,8 @@ export default function CenterManagementPage() {
       const convRate = leadsTotal > 0 ? (converted / leadsTotal) * 100 : 0;
       const payingStudents = new Set(pList.filter(isPaid).map((p: any) => String(p.studentId))).size;
 
-      // Tuition by month (authoritative backend monthly revenue, aligned Jan–Dec)
+      // Tuition by month — the backend series is a rolling last-12-months window (not the
+      // calendar year), shown here in Jan–Dec order.
       const monthMap: Record<string, number> = {};
       (Array.isArray(revMonthly) ? revMonthly : []).forEach((m: any) => { monthMap[m.month] = Number(m.revenue) || 0; });
       const byMonth = MONTHS.map((m) => ({ month: m, revenue: monthMap[m] || 0 }));
@@ -134,7 +135,7 @@ export default function CenterManagementPage() {
       {/* Tuition by month + Revenue vs cost */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="reveal card-premium p-6 lg:col-span-2">
-          <h3 className="text-lg font-bold mb-4">Tuition collected by month — {year}</h3>
+          <h3 className="text-lg font-bold mb-4">Tuition collected by month — last 12 months</h3>
           <div className="flex items-end gap-2 h-52">
             {d.byMonth.map((m: any) => (
               <div key={m.month} className="flex-1 flex flex-col items-center gap-1 group">

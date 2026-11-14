@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { apiFetch } from "../../../../lib/api";
+import { useUserCenter } from "../../../hooks/useUserCenter";
 
 /**
  * A CourseProgram stores `code`, `price`, `durationWeeks` and `isActive`. This page used
@@ -29,6 +30,9 @@ interface Center {
 }
 
 export default function AcademicManagerCoursesPage() {
+  const { userRole } = useUserCenter();
+  // DELETE /api/courses/{id} is limited to these roles; others would only get a 403.
+  const canDelete = ["SUPER_ADMIN", "CHAIRMAN", "CEO", "DIRECTOR"].includes(userRole || "");
   const [courses, setCourses] = useState<Course[]>([]);
   const [centers, setCenters] = useState<Center[]>([]);
   const [loading, setLoading] = useState(true);
@@ -55,7 +59,8 @@ export default function AcademicManagerCoursesPage() {
 
   const fetchCourses = async () => {
     try {
-      const data = await apiFetch("/api/courses");
+      // The list endpoint is paged (default 20) — ask for all of them.
+      const data = await apiFetch("/api/courses?size=1000");
       setCourses(Array.isArray(data) ? data : data.data || []);
     } catch (err: any) {
       setError(err.message || "Failed to load courses");
@@ -89,7 +94,7 @@ export default function AcademicManagerCoursesPage() {
       setShowAddModal(false);
       setFormData({ code: "", name: "", description: "", level: "", durationWeeks: 0, price: 0, isActive: true });
     } catch (err: any) {
-      setError(err.message);
+      setError(err?.message || "Failed to add course (the code may already be in use)");
     } finally {
       setSaving(false);
     }
@@ -125,7 +130,7 @@ export default function AcademicManagerCoursesPage() {
       setShowEditModal(false);
       setEditingCourse(null);
     } catch (err: any) {
-      setError(err.message);
+      setError(err?.message || "Failed to update course (the code may already be in use)");
     } finally {
       setSaving(false);
     }
@@ -137,8 +142,9 @@ export default function AcademicManagerCoursesPage() {
     try {
       await apiFetch(`/api/courses/${id}`, { method: "DELETE" });
       setCourses(courses.filter(c => c.id !== id));
-    } catch (err) {
+    } catch (err: any) {
       console.error("Error deleting course:", err);
+      setError(err?.message || "Failed to delete course");
     }
   };
 
@@ -251,7 +257,9 @@ export default function AcademicManagerCoursesPage() {
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div className="flex gap-2">
                       <button onClick={() => handleEdit(course)} className="text-blue-600 hover:text-blue-800">Edit</button>
-                      <button onClick={() => handleDelete(course.id)} className="text-red-600 hover:text-red-800">Delete</button>
+                      {canDelete && (
+                        <button onClick={() => handleDelete(course.id)} className="text-red-600 hover:text-red-800">Delete</button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -266,6 +274,12 @@ export default function AcademicManagerCoursesPage() {
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
           <div className="bg-white rounded-xl p-8 max-w-lg w-full mx-4 max-h-[90vh] overflow-y-auto">
             <h2 className="text-2xl font-bold mb-6">Add New Course</h2>
+
+            {error && (
+              <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg mb-4">
+                {error}
+              </div>
+            )}
             
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
@@ -369,6 +383,12 @@ export default function AcademicManagerCoursesPage() {
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
           <div className="bg-white rounded-xl p-8 max-w-lg w-full mx-4 max-h-[90vh] overflow-y-auto">
             <h2 className="text-2xl font-bold mb-6">Edit Course</h2>
+
+            {error && (
+              <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg mb-4">
+                {error}
+              </div>
+            )}
             
             <form onSubmit={handleUpdate} className="space-y-4">
               <div className="grid grid-cols-2 gap-4">

@@ -2,7 +2,6 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import Cookies from "js-cookie";
 import { apiFetch } from "../../../../lib/api";
 import { useUserCenter, buildCenterFilterUrl } from "../../../hooks/useUserCenter";
 
@@ -34,7 +33,8 @@ interface MeetingRequest {
   requestedDate: string;
   requestedTime: string;
   reason: string;
-  status: "PENDING" | "APPROVED" | "REJECTED" | "COMPLETED" | "CANCELLED";
+  // Real ParentTeacherMeeting.status values.
+  status: "PENDING" | "CONFIRMED" | "CANCELLED" | "COMPLETED" | "NO_SHOW";
   response?: string;
   createdAt: string;
   updatedAt?: string;
@@ -53,7 +53,7 @@ interface BroadcastMessage {
   subject: string;
   message: string;
   type: string;
-  recipientCount: number;
+  recipientCount: number | null;
   sentBy: string;
   sentAt: string;
   status: "SENT" | "DELIVERED" | "FAILED";
@@ -87,7 +87,7 @@ export default function ParentCommunicationsPage() {
   const [showBroadcastModal, setShowBroadcastModal] = useState(false);
   const [broadcastSubject, setBroadcastSubject] = useState("");
   const [broadcastMessage, setBroadcastMessage] = useState("");
-  const [broadcastType, setBroadcastType] = useState<"all" | "class" | "selected">("all");
+  const [broadcastType, setBroadcastType] = useState<"all" | "selected">("all");
   const [broadcastRecipients, setBroadcastRecipients] = useState<string[]>([]);
   const [parents, setParents] = useState<Parent[]>([]);
 
@@ -101,108 +101,100 @@ export default function ParentCommunicationsPage() {
     try {
       setLoading(true);
       
-      // Get current user ID
-      const userData = Cookies.get("userData");
-      let currentUserId = "";
-      if (userData) {
-        try {
-          const parsed = JSON.parse(decodeURIComponent(userData));
-          currentUserId = parsed.id || parsed.userId;
-        } catch {}
-      }
-
-      // Fetch notifications that are parent messages
-      // Backend: GET /api/notifications/center/{centerId} for center-filtered, or GET /api/notifications for all
+      // Parent messages are notifications (stamped with the sender's centre by the backend);
+      // meeting requests are real rows in /api/parent-teacher-meetings.
       const notificationsUrl =
-        centerId ? `/api/notifications/center/${centerId}` : null;
-      const [notificationsData, usersData, studentsData, studentParentsData] = await Promise.all([
-        notificationsUrl ? apiFetch(notificationsUrl).catch(() => []) : Promise.resolve([]),
-        centerId
-          ? apiFetch(`/api/users?centerId=${encodeURIComponent(centerId)}`).catch(() => [])
-          : Promise.resolve([]),
+        centerId ? `/api/notifications/center/${centerId}` : `/api/notifications?size=1000`;
+      const [notificationsData, usersData, studentsData, studentParentsData, meetingsData] = await Promise.all([
+        apiFetch(notificationsUrl).catch(() => []),
+        apiFetch(centerId ? `/api/users?centerId=${encodeURIComponent(centerId)}` : `/api/users`).catch(() => []),
         apiFetch(shouldFilterByCenter ? buildCenterFilterUrl('/api/students', centerId) : '/api/students').catch(() => []),
-        apiFetch('/api/student-parents').catch(() => [])
+        apiFetch('/api/student-parents').catch(() => []),
+        apiFetch('/api/parent-teacher-meetings').catch(() => [])
       ]);
 
       // Build maps
-      const usersMap = new Map((Array.isArray(usersData) ? usersData : []).map((u: any) => [u.id, u]));
-      const studentsMap = new Map((Array.isArray(studentsData) ? studentsData : []).map((s: any) => [s.id, s]));
+      const usersArr = Array.isArray(usersData) ? usersData : (usersData?.content || []);
+      const studentsArr = Array.isArray(studentsData) ? studentsData : (studentsData?.content || []);
+      const usersMap = new Map<string, any>(usersArr.map((u: any) => [u.id, u]));
+      const studentsMap = new Map<string, any>(studentsArr.map((s: any) => [s.id, s]));
       const studentParents = Array.isArray(studentParentsData) ? studentParentsData : [];
+      // Real names only — an unknown id renders nothing rather than a placeholder.
+      const userName = (id?: string) => {
+        const u = id ? usersMap.get(id) : null;
+        return u?.fullname || u?.fullName || u?.name || "";
+      };
+      const studentName = (id?: string) => {
+        const st = id ? studentsMap.get(id) : null;
+        return st?.fullname || st?.fullName || st?.name || "";
+      };
 
-      // Filter notifications that are from parents (PARENT_MESSAGE or MEETING_REQUEST type)
       const notifications = Array.isArray(notificationsData) ? notificationsData : [];
-      
+
       const parentMessages = notifications
-        .filter((n: any) => n.type === "PARENT_MESSAGE" && n.userId === currentUserId)
+        .filter((n: any) => n.type === "PARENT_MESSAGE")
         .map((n: any) => {
-          const parent = usersMap.get(n.referenceId);
+          const parent = n.referenceId ? usersMap.get(n.referenceId) : null;
           // Find child through student-parent relationship
-          const parentStudentLink = studentParents.find((sp: any) => sp.parentId === n.referenceId);
-          const child = parentStudentLink ? studentsMap.get(parentStudentLink.studentId) : null;
-          
+          const parentStudentLink = n.referenceId
+            ? studentParents.find((sp: any) => sp.parentId === n.referenceId)
+            : null;
+
           return {
             id: n.id,
             parentId: n.referenceId || "",
-            parentName: parent?.fullname || parent?.name || "Parent",
+            parentName: userName(n.referenceId),
             parentEmail: parent?.email || "",
-            childName: child?.fullname || "Student",
-            childId: child?.id || "",
-            subject: n.title || "Message",
+            childName: studentName(parentStudentLink?.studentId),
+            childId: parentStudentLink?.studentId || "",
+            subject: n.title || "",
             message: n.message || "",
             type: n.type || "MESSAGE",
             status: (n.isRead ? "READ" : "UNREAD") as "UNREAD" | "READ" | "REPLIED" | "RESOLVED",
             priority: "NORMAL" as "HIGH" | "NORMAL" | "LOW",
-            createdAt: n.createdAt || new Date().toISOString()
+            createdAt: n.createdAt || ""
           };
         });
 
-      const meetingReqs = notifications
-        .filter((n: any) => n.type === "MEETING_REQUEST")
-        .map((n: any) => {
-          const teacher = usersMap.get(n.userId);
-          // Parse meeting details from message
-          const dateMatch = n.message?.match(/for (\d{4}-\d{2}-\d{2})/);
-          const timeMatch = n.message?.match(/at (\d{2}:\d{2})/);
-          const reasonMatch = n.message?.match(/Reason: (.+)/);
-          
+      const meetingReqs: MeetingRequest[] = (Array.isArray(meetingsData) ? meetingsData : [])
+        .map((m: any) => {
+          const scheduledAt: string = typeof m.scheduledAt === "string" ? m.scheduledAt : "";
           return {
-            id: n.id,
-            parentId: n.referenceId || "",
-            parentName: "Parent",
-            parentEmail: "",
-            childName: "Student",
-            teacherId: n.userId || "",
-            teacherName: teacher?.fullname || teacher?.name || "Teacher",
-            requestedDate: dateMatch?.[1] || new Date().toISOString().split('T')[0],
-            requestedTime: timeMatch?.[1] || "09:00",
-            reason: reasonMatch?.[1] || n.message || "Parent-Teacher Meeting",
-            status: (n.isRead ? "APPROVED" : "PENDING") as "PENDING" | "APPROVED" | "REJECTED" | "COMPLETED" | "CANCELLED",
-            createdAt: n.createdAt || new Date().toISOString()
+            id: m.id,
+            parentId: m.parentId || "",
+            parentName: userName(m.parentId),
+            parentEmail: usersMap.get(m.parentId)?.email || "",
+            childName: studentName(m.studentId),
+            teacherId: m.teacherId || "",
+            teacherName: userName(m.teacherId),
+            requestedDate: scheduledAt.slice(0, 10),
+            requestedTime: scheduledAt.slice(11, 16),
+            reason: m.agenda || m.subject || "",
+            status: (m.status || "PENDING") as MeetingRequest["status"],
+            response: m.teacherNotes || undefined,
+            createdAt: m.createdAt || "",
+            updatedAt: m.updatedAt || undefined
           };
-        });
+        })
+        .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
 
-      // If no real data, show empty state
-      if (parentMessages.length === 0 && meetingReqs.length === 0) {
-        setMessages([]);
-        setMeetingRequests([]);
-      } else {
-        setMessages(parentMessages);
-        setMeetingRequests(meetingReqs);
-      }
+      setMessages(parentMessages);
+      setMeetingRequests(meetingReqs);
 
       // Build parents list for broadcast
-      const parentsList = (Array.isArray(usersData) ? usersData : [])
+      const parentsList = usersArr
         .filter((u: any) => u.roleName === "PARENT")
         .map((u: any) => {
           const childLinks = studentParents.filter((sp: any) => sp.parentId === u.id);
           const children = childLinks.map((cl: any) => {
             const student = studentsMap.get(cl.studentId);
-            return student ? { id: student.id, fullname: student.fullname || "Student" } : null;
+            const name = studentName(cl.studentId);
+            return student && name ? { id: student.id, fullname: name } : null;
           }).filter(Boolean);
           
           return {
             id: u.id,
-            fullname: u.fullname || u.name || u.email?.split('@')[0] || "Parent",
+            fullname: u.fullname || u.name || u.email || "",
             email: u.email || "",
             phone: u.phone,
             children: children as { id: string; fullname: string }[]
@@ -221,12 +213,13 @@ export default function ParentCommunicationsPage() {
         if (broadcastsArr.length > 0) {
           setBroadcasts(broadcastsArr.map((b: any) => ({
             id: b.id,
-            subject: b.subject || b.title || "Broadcast",
+            subject: b.subject || b.title || "",
             message: b.message || b.content || "",
             type: b.type || b.broadcastType || "ALL_PARENTS",
-            recipientCount: b.recipientCount || b.recipients?.length || 0,
-            sentBy: b.sentBy || b.senderName || "Admin",
-            sentAt: b.sentAt || b.createdAt || new Date().toISOString(),
+            // null = not recorded for this row (older broadcasts) — shown as nothing, not 0.
+            recipientCount: typeof b.recipientCount === "number" ? b.recipientCount : null,
+            sentBy: userName(b.sentById),
+            sentAt: b.sentAt || b.createdAt || "",
             status: b.status || "SENT"
           })));
         } else {
@@ -292,33 +285,61 @@ export default function ParentCommunicationsPage() {
 
     setSending(true);
     try {
-      // Send notification to parent
-      await apiFetch('/api/notifications', {
-        method: 'POST',
+      // Persist the decision on the real meeting row (PENDING -> CONFIRMED / CANCELLED).
+      const newStatus = meetingAction === "APPROVED" ? "CONFIRMED" : "CANCELLED";
+      const saved = await apiFetch(`/api/parent-teacher-meetings/${selectedMeeting.id}`, {
+        method: 'PUT',
         body: JSON.stringify({
-          userId: selectedMeeting.parentId,
-          title: `Meeting Request ${meetingAction === "APPROVED" ? "Approved" : "Declined"}`,
-          titleVi: `Yêu cầu họp ${meetingAction === "APPROVED" ? "Đã chấp nhận" : "Đã từ chối"}`,
-          message: meetingResponse || (meetingAction === "APPROVED" 
-            ? `Your meeting request for ${selectedMeeting.requestedDate} at ${selectedMeeting.requestedTime} has been approved.`
-            : `Your meeting request has been declined. ${meetingResponse || "Please contact us for alternative arrangements."}`),
-          messageVi: meetingResponse || (meetingAction === "APPROVED"
-            ? `Yêu cầu họp ngày ${selectedMeeting.requestedDate} lúc ${selectedMeeting.requestedTime} đã được chấp nhận.`
-            : `Yêu cầu họp đã bị từ chối. ${meetingResponse || "Vui lòng liên hệ để sắp xếp lại."}`),
-          type: "MEETING_RESPONSE",
-          referenceType: "meeting",
-          referenceId: selectedMeeting.id
+          status: newStatus,
+          ...(meetingResponse.trim() ? { teacherNotes: meetingResponse.trim() } : {})
         })
       });
 
-      // Update local state
+      // Tell the parent. The decision above is already saved either way, so a failed
+      // notification is reported rather than hidden.
+      let parentNotified = true;
+      if (selectedMeeting.parentId) {
+        try {
+          await apiFetch('/api/notifications', {
+          method: 'POST',
+          body: JSON.stringify({
+            userId: selectedMeeting.parentId,
+            title: `Meeting Request ${meetingAction === "APPROVED" ? "Approved" : "Declined"}`,
+            titleVi: `Yêu cầu họp ${meetingAction === "APPROVED" ? "Đã chấp nhận" : "Đã từ chối"}`,
+            message: meetingResponse || (meetingAction === "APPROVED"
+              ? `Your meeting request for ${selectedMeeting.requestedDate} at ${selectedMeeting.requestedTime} has been approved.`
+              : `Your meeting request has been declined. Please contact us for alternative arrangements.`),
+            messageVi: meetingResponse || (meetingAction === "APPROVED"
+              ? `Yêu cầu họp ngày ${selectedMeeting.requestedDate} lúc ${selectedMeeting.requestedTime} đã được chấp nhận.`
+              : `Yêu cầu họp đã bị từ chối. Vui lòng liên hệ để sắp xếp lại.`),
+            type: "MEETING_RESPONSE",
+            referenceType: "meeting",
+            referenceId: selectedMeeting.id,
+            centerId: centerId || undefined
+          })
+          });
+        } catch (notifyErr) {
+          console.error("Meeting decision saved, but the parent notification failed:", notifyErr);
+          parentNotified = false;
+        }
+      }
+      if (!parentNotified) {
+        alert("The decision was saved, but the parent could not be notified. Please contact them directly.");
+      }
+
+      // Reflect what the server actually stored.
       setMeetingRequests(prev => prev.map(m =>
         m.id === selectedMeeting.id
-          ? { ...m, status: meetingAction, response: meetingResponse, updatedAt: new Date().toISOString() }
+          ? {
+              ...m,
+              status: (saved?.status || newStatus) as MeetingRequest["status"],
+              response: saved?.teacherNotes || m.response,
+              updatedAt: saved?.updatedAt || m.updatedAt
+            }
           : m
       ));
 
-      alert(`Meeting request ${meetingAction.toLowerCase()}!`);
+      alert(`Meeting request ${meetingAction === "APPROVED" ? "confirmed" : "declined"}.`);
       setShowMeetingModal(false);
       setSelectedMeeting(null);
       setMeetingResponse("");
@@ -351,7 +372,27 @@ export default function ParentCommunicationsPage() {
         return;
       }
 
-      // Create notifications for all recipients
+      // Record the broadcast in the history the "Broadcast History" tab reads. recordOnly marks
+      // it as a history row: it is not itself delivered to anyone, the per-parent rows below are.
+      let broadcastId: string | undefined;
+      try {
+        const record = await apiFetch('/api/broadcasts', {
+          method: 'POST',
+          body: JSON.stringify({
+            subject: broadcastSubject,
+            message: broadcastMessage,
+            type: broadcastType === "all" ? "ALL_PARENTS" : "SELECTED_PARENTS",
+            centerId: centerId || undefined,
+            recordOnly: true
+          })
+        });
+        broadcastId = record?.id;
+      } catch (err) {
+        console.error("Could not record broadcast history:", err);
+      }
+
+      // One notification per recipient, pointing back at the history row so its recipient
+      // count is the real number of notifications delivered.
       const notifications = recipientIds.map(parentId => ({
         userId: parentId,
         title: broadcastSubject,
@@ -359,20 +400,37 @@ export default function ParentCommunicationsPage() {
         message: broadcastMessage,
         messageVi: broadcastMessage,
         type: "ANNOUNCEMENT",
-        referenceType: "announcement",
+        referenceType: broadcastId ? "broadcast" : "announcement",
+        referenceId: broadcastId,
         centerId: centerId || undefined
       }));
 
-      await apiFetch('/api/notifications/bulk', {
-        method: 'POST',
-        body: JSON.stringify(notifications)
-      });
+      try {
+        await apiFetch('/api/notifications/bulk', {
+          method: 'POST',
+          body: JSON.stringify(notifications)
+        });
+      } catch (err) {
+        // Nothing was delivered — do not leave a history row claiming a broadcast went out.
+        if (broadcastId) {
+          try {
+            await apiFetch(`/api/broadcasts/${broadcastId}`, { method: 'DELETE' });
+          } catch (cleanupErr) {
+            console.error("Could not remove the unsent broadcast from history:", cleanupErr);
+          }
+        }
+        throw err;
+      }
 
-      alert(`Broadcast sent to ${recipientIds.length} parents!`);
+      alert(
+        `Broadcast sent to ${recipientIds.length} parents!` +
+        (broadcastId ? "" : " (It could not be added to the broadcast history.)")
+      );
       setShowBroadcastModal(false);
       setBroadcastSubject("");
       setBroadcastMessage("");
       setBroadcastRecipients([]);
+      fetchData();
     } catch (err: any) {
       alert(err.message || "Failed to send broadcast");
     } finally {
@@ -412,8 +470,8 @@ export default function ParentCommunicationsPage() {
       case "REPLIED": return "bg-green-100 text-green-800";
       case "RESOLVED": return "bg-gray-100 text-gray-800";
       case "PENDING": return "bg-yellow-100 text-yellow-800";
-      case "APPROVED": return "bg-green-100 text-green-800";
-      case "REJECTED": return "bg-red-100 text-red-800";
+      case "CONFIRMED": return "bg-green-100 text-green-800";
+      case "NO_SHOW": return "bg-red-100 text-red-800";
       case "COMPLETED": return "bg-blue-100 text-blue-800";
       case "CANCELLED": return "bg-gray-100 text-gray-800";
       default: return "bg-gray-100 text-gray-800";
@@ -553,9 +611,10 @@ export default function ParentCommunicationsPage() {
               ) : (
                 <>
                   <option value="PENDING">Pending</option>
-                  <option value="APPROVED">Approved</option>
-                  <option value="REJECTED">Rejected</option>
+                  <option value="CONFIRMED">Confirmed</option>
+                  <option value="CANCELLED">Cancelled</option>
                   <option value="COMPLETED">Completed</option>
+                  <option value="NO_SHOW">No show</option>
                 </>
               )}
             </select>
@@ -592,9 +651,12 @@ export default function ParentCommunicationsPage() {
                               {message.status}
                             </span>
                           </div>
-                          <p className="text-sm text-gray-600 mt-1">
-                            From: <strong>{message.parentName}</strong> (Parent of {message.childName})
-                          </p>
+                          {(message.parentName || message.childName) && (
+                            <p className="text-sm text-gray-600 mt-1">
+                              {message.parentName && <>From: <strong>{message.parentName}</strong></>}
+                              {message.childName && ` (Parent of ${message.childName})`}
+                            </p>
+                          )}
                           <p className="text-sm text-gray-500 mt-2">{message.message}</p>
                           {message.reply && (
                             <div className="mt-3 p-3 bg-green-50 rounded-lg border border-green-200">
@@ -603,13 +665,13 @@ export default function ParentCommunicationsPage() {
                             </div>
                           )}
                           <p className="text-xs text-gray-400 mt-2">
-                            Received: {new Date(message.createdAt).toLocaleString()}
+                            Received: {message.createdAt ? new Date(message.createdAt).toLocaleString() : "—"}
                             {message.repliedAt && ` | Replied: ${new Date(message.repliedAt).toLocaleString()}`}
                           </p>
                         </div>
                       </div>
                       <div className="flex gap-2">
-                        {message.status !== "REPLIED" && (
+                        {message.status !== "REPLIED" && message.parentId && (
                           <button
                             onClick={() => {
                               setSelectedMessage(message);
@@ -620,12 +682,14 @@ export default function ParentCommunicationsPage() {
                             Reply
                           </button>
                         )}
-                        <a
-                          href={`mailto:${message.parentEmail}`}
-                          className="px-3 py-1 bg-gray-100 text-gray-700 text-sm rounded hover:bg-gray-200"
-                        >
-                          📧 Email
-                        </a>
+                        {message.parentEmail && (
+                          <a
+                            href={`mailto:${message.parentEmail}`}
+                            className="px-3 py-1 bg-gray-100 text-gray-700 text-sm rounded hover:bg-gray-200"
+                          >
+                            📧 Email
+                          </a>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -647,24 +711,29 @@ export default function ParentCommunicationsPage() {
                       <div>
                         <div className="flex items-center gap-2">
                           <h3 className="font-medium text-gray-900">
-                            Meeting with {meeting.parentName}
+                            {meeting.parentName ? `Meeting with ${meeting.parentName}` : "Meeting request"}
                           </h3>
                           <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${getStatusColor(meeting.status)}`}>
                             {meeting.status}
                           </span>
                         </div>
-                        <p className="text-sm text-gray-600 mt-1">
-                          Parent of {meeting.childName} • Teacher: {meeting.teacherName}
-                        </p>
+                        {(meeting.childName || meeting.teacherName) && (
+                          <p className="text-sm text-gray-600 mt-1">
+                            {[
+                              meeting.childName && `Parent of ${meeting.childName}`,
+                              meeting.teacherName && `Teacher: ${meeting.teacherName}`
+                            ].filter(Boolean).join(" • ")}
+                          </p>
+                        )}
                         <p className="text-sm text-gray-700 mt-2">
-                          📅 {new Date(meeting.requestedDate).toLocaleDateString()} at {meeting.requestedTime}
+                          📅 {meeting.requestedDate ? `${new Date(meeting.requestedDate).toLocaleDateString()} at ${meeting.requestedTime}` : "—"}
                         </p>
-                        <p className="text-sm text-gray-500 mt-1">Reason: {meeting.reason}</p>
+                        {meeting.reason && <p className="text-sm text-gray-500 mt-1">Reason: {meeting.reason}</p>}
                         {meeting.response && (
                           <p className="text-sm text-blue-600 mt-2">Response: {meeting.response}</p>
                         )}
                         <p className="text-xs text-gray-400 mt-2">
-                          Requested: {new Date(meeting.createdAt).toLocaleDateString()}
+                          Requested: {meeting.createdAt ? new Date(meeting.createdAt).toLocaleDateString() : "—"}
                         </p>
                       </div>
                       {meeting.status === "PENDING" && (
@@ -738,8 +807,8 @@ export default function ParentCommunicationsPage() {
                           </div>
                           <p className="text-sm text-gray-600 line-clamp-2 mb-2">{broadcast.message}</p>
                           <div className="flex items-center gap-4 text-xs text-gray-500">
-                            <span>📧 {broadcast.recipientCount} recipients</span>
-                            <span>👤 {broadcast.sentBy}</span>
+                            {broadcast.recipientCount != null && <span>📧 {broadcast.recipientCount} recipients</span>}
+                            {broadcast.sentBy && <span>👤 {broadcast.sentBy}</span>}
                             <span>📅 {broadcast.sentAt ? new Date(broadcast.sentAt).toLocaleString() : "Not sent"}</span>
                             <span className={`px-2 py-0.5 rounded-full ${
                               broadcast.type === "ALL_PARENTS" ? "bg-purple-100 text-purple-700" :
@@ -747,7 +816,8 @@ export default function ParentCommunicationsPage() {
                               "bg-gray-100 text-gray-700"
                             }`}>
                               {broadcast.type === "ALL_PARENTS" ? "All Parents" : 
-                               broadcast.type === "CLASS_PARENTS" ? "Class Parents" : "Selected"}
+                               broadcast.type === "CLASS_PARENTS" ? "Class Parents" :
+                               broadcast.type === "SELECTED_PARENTS" ? "Selected" : broadcast.type}
                             </span>
                           </div>
                         </div>
@@ -769,7 +839,7 @@ export default function ParentCommunicationsPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="w-full max-w-lg dash-card">
             <div className="flex items-center justify-between border-b px-5 py-4">
-              <h2 className="text-lg font-semibold text-gray-900">Reply to {selectedMessage.parentName}</h2>
+              <h2 className="text-lg font-semibold text-gray-900">{selectedMessage.parentName ? `Reply to ${selectedMessage.parentName}` : "Reply"}</h2>
               <button onClick={() => setShowReplyModal(false)} className="text-gray-500 hover:text-gray-800">✕</button>
             </div>
             <div className="p-5 space-y-4">
@@ -812,7 +882,7 @@ export default function ParentCommunicationsPage() {
             </div>
             <div className="p-5 space-y-4">
               <div className="bg-gray-50 p-3 rounded-lg">
-                <p className="text-sm"><strong>Parent:</strong> {selectedMeeting.parentName}</p>
+                {selectedMeeting.parentName && <p className="text-sm"><strong>Parent:</strong> {selectedMeeting.parentName}</p>}
                 <p className="text-sm"><strong>Date:</strong> {selectedMeeting.requestedDate} at {selectedMeeting.requestedTime}</p>
                 <p className="text-sm"><strong>Reason:</strong> {selectedMeeting.reason}</p>
               </div>
@@ -888,7 +958,7 @@ export default function ParentCommunicationsPage() {
                           }}
                           className="rounded"
                         />
-                        <span className="text-sm">{parent.fullname} ({parent.children.map(c => c.fullname).join(", ")})</span>
+                        <span className="text-sm">{parent.fullname}{parent.children.length > 0 && ` (${parent.children.map(c => c.fullname).join(", ")})`}</span>
                       </label>
                     ))}
                   </div>

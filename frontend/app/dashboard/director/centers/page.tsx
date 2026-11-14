@@ -15,7 +15,6 @@ interface Center {
   staffCount: number;
   classCount: number;
   status: "active" | "inactive";
-  performance: "excellent" | "good" | "average" | "needs_improvement";
 }
 
 export default function DirectorCentersPage() {
@@ -45,9 +44,9 @@ export default function DirectorCentersPage() {
         setCenters(data.map((c: any) => {
           const cid = String(c.id);
           const sCount = c.studentCount || studentList.filter((s: any) => String(s.centerId) === cid).length;
-          const stCount = c.staffCount || userList.filter((u: any) => String(u.centerId) === cid && ["TEACHER", "STAFF", "TA"].includes(u.roleName)).length;
+          // Staff = every role except student / parent / guest (same rule as the CEO centres page).
+          const stCount = c.staffCount || userList.filter((u: any) => String(u.centerId) === cid && !!u.roleName && !["STUDENT", "PARENT", "GUEST"].includes(String(u.roleName).toUpperCase())).length;
           const clCount = c.classCount || classList.filter((cl: any) => String(cl.centerId) === cid).length;
-          const perf = sCount > 300 ? "excellent" : sCount > 150 ? "good" : sCount > 0 ? "average" : "needs_improvement";
           return {
             id: cid,
             name: c.name,
@@ -61,7 +60,6 @@ export default function DirectorCentersPage() {
             staffCount: stCount,
             classCount: clCount,
             status: c.status?.toLowerCase() || "active",
-            performance: perf as any,
           };
         }));
       } else {
@@ -74,16 +72,6 @@ export default function DirectorCentersPage() {
       console.error("Error fetching centers:", error);
     } finally {
       setLoading(false);
-    }
-  };
-
-  const getPerformanceBadge = (performance: string) => {
-    switch (performance) {
-      case "excellent": return "bg-green-100 text-green-800";
-      case "good": return "bg-blue-100 text-blue-800";
-      case "average": return "bg-yellow-100 text-yellow-800";
-      case "needs_improvement": return "bg-red-100 text-red-800";
-      default: return "bg-gray-100 text-gray-800";
     }
   };
 
@@ -180,7 +168,6 @@ export default function DirectorCentersPage() {
               <th className="text-center py-3 px-4">Students</th>
               <th className="text-center py-3 px-4">Staff</th>
               <th className="text-center py-3 px-4">Classes</th>
-              <th className="text-center py-3 px-4">Performance</th>
               <th className="text-center py-3 px-4">Status</th>
               <th className="text-center py-3 px-4">Actions</th>
             </tr>
@@ -198,11 +185,6 @@ export default function DirectorCentersPage() {
                 <td className="py-4 px-4 text-center font-medium">{center.studentCount}</td>
                 <td className="py-4 px-4 text-center font-medium">{center.staffCount}</td>
                 <td className="py-4 px-4 text-center font-medium">{center.classCount}</td>
-                <td className="py-4 px-4 text-center">
-                  <span className={`px-3 py-1 rounded-full text-xs font-medium ${getPerformanceBadge(center.performance)}`}>
-                    {(center.performance ?? "").replace("_", " ").toUpperCase()}
-                  </span>
-                </td>
                 <td className="py-4 px-4 text-center">
                   <span className={`px-3 py-1 rounded-full text-xs font-medium ${
                     center.status === "active" ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"
@@ -236,7 +218,7 @@ export default function DirectorCentersPage() {
               <button onClick={() => setSelectedCenter(null)} className="p-2 hover:bg-gray-100 rounded-lg">✕</button>
             </div>
 
-            <div className="grid grid-cols-2 gap-4 mb-6">
+            <div className="grid grid-cols-3 gap-4 mb-6">
               <div className="p-4 bg-blue-50 rounded-lg text-center">
                 <p className="text-3xl font-bold text-blue-600">{selectedCenter.studentCount}</p>
                 <p className="text-sm text-gray-600">Students</p>
@@ -248,12 +230,6 @@ export default function DirectorCentersPage() {
               <div className="p-4 bg-green-50 rounded-lg text-center">
                 <p className="text-3xl font-bold text-green-600">{selectedCenter.classCount}</p>
                 <p className="text-sm text-gray-600">Classes</p>
-              </div>
-              <div className="p-4 bg-orange-50 rounded-lg text-center">
-                <span className={`px-3 py-1 rounded-full text-sm font-medium ${getPerformanceBadge(selectedCenter.performance)}`}>
-                  {selectedCenter.performance.replace("_", " ").toUpperCase()}
-                </span>
-                <p className="text-sm text-gray-600 mt-2">Performance</p>
               </div>
             </div>
 

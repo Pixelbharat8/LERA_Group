@@ -11,7 +11,7 @@ interface AnalyticsData {
     totalCourses: number;
     totalRevenue: number;
     avgSatisfaction: number | null; // null = not tracked yet (no survey data)
-    retentionRate: number;
+    retentionRate: number | null; // null = no enrolments in the selected range
   };
   enrollment: {
     month: string;
@@ -47,22 +47,34 @@ export default function CEOAnalyticsPage() {
       const [students, teachers, courses, enrollments, classes, finance] = await Promise.all([
         apiFetch("/api/students").catch(() => []),
         apiFetch("/api/teachers").catch(() => []),
-        apiFetch("/api/courses").catch(() => []),
+        apiFetch("/api/courses?size=1000").catch(() => []),
         apiFetch("/api/enrollments").catch(() => []),
         apiFetch("/api/classes").catch(() => []),
         apiFetch("/api/finance/dashboard").catch(() => null),
       ]);
       const S: any[] = Array.isArray(students) ? students : [];
-      const E: any[] = Array.isArray(enrollments) ? enrollments : [];
+      const allEnrollments: any[] = Array.isArray(enrollments) ? enrollments : [];
       const C: any[] = Array.isArray(classes) ? classes : [];
       const now = new Date();
+
+      // The selected range is applied to every enrolment-based figure below (retention, trend,
+      // class popularity) by the enrolment's own date. Totals and demographics are current state.
+      const rangeDays = { "7d": 7, "30d": 30, "90d": 90, "1y": 365 }[timeRange];
+      const cutoff = new Date(now.getTime() - rangeDays * 864e5);
+      const inRange = (raw: any) => {
+        if (!raw) return false;
+        const x = new Date(raw);
+        return !isNaN(x.getTime()) && x >= cutoff && x <= now;
+      };
+      const enrolledOn = (e: any) => e.enrollmentDate || e.createdAt;
+      const E = allEnrollments.filter((e) => inRange(enrolledOn(e)));
 
       // Revenue — real, from the finance service.
       const totalRevenue = finance && finance.totalRevenue ? Number(finance.totalRevenue) : 0;
 
       // Retention — real: active enrolments / all enrolments.
       const activeEnr = E.filter((e) => String(e.status || "ACTIVE").toUpperCase() === "ACTIVE").length;
-      const retentionRate = E.length ? Math.round((activeEnr / E.length) * 100) : 0;
+      const retentionRate = E.length ? Math.round((activeEnr / E.length) * 100) : null;
 
       // Demographics — real, derived from student dates of birth.
       const ages = S
@@ -80,29 +92,36 @@ export default function CEOAnalyticsPage() {
         return { ageGroup: b.ageGroup, count, percentage: ages.length ? Math.round((count / ages.length) * 1000) / 10 : 0 };
       });
 
-      // Enrolment trend — real: new enrolments per month (last 6 months) by enrolment date.
-      const monthsBack = 6;
+      // Enrolment trend — real: per calendar month (year + month) across the selected range.
+      const monthsBack =
+        (now.getFullYear() - cutoff.getFullYear()) * 12 + (now.getMonth() - cutoff.getMonth()) + 1;
+      const DROPOUT_STATUSES = ["WITHDRAWN", "DROPPED", "CANCELLED", "CANCELED"];
       const enrollment = Array.from({ length: monthsBack }, (_, i) => {
         const d = new Date(now.getFullYear(), now.getMonth() - (monthsBack - 1 - i), 1);
         const sameMonth = (raw: any) => {
-          if (!raw) return false;
+          if (!raw || !inRange(raw)) return false;
           const x = new Date(raw);
           return x.getFullYear() === d.getFullYear() && x.getMonth() === d.getMonth();
         };
-        const newStudents = E.filter((e) => sameMonth(e.enrollmentDate)).length;
-        const dropouts = E.filter((e) =>
-          ["CANCELLED", "CANCELED", "WITHDRAWN", "COMPLETED"].includes(String(e.status || "").toUpperCase()) && sameMonth(e.endDate)
+        const newStudents = E.filter((e) => sameMonth(enrolledOn(e))).length;
+        // A dropout left early (withdrawn / dropped / cancelled). COMPLETED is a finished course,
+        // not a dropout.
+        const dropouts = allEnrollments.filter((e) =>
+          DROPOUT_STATUSES.includes(String(e.status || "").toUpperCase()) && sameMonth(e.endDate || e.updatedAt)
         ).length;
-        return { month: d.toLocaleString("en-US", { month: "short" }), newStudents, dropouts, netGrowth: newStudents - dropouts };
+        const month = d.toLocaleString("en-US", { month: "short" }) +
+          (monthsBack > 6 ? ` ${String(d.getFullYear()).slice(2)}` : "");
+        return { month, newStudents, dropouts, netGrowth: newStudents - dropouts };
       });
 
       // Class popularity — real: enrolments per class.
       const classNameById: Record<string, string> = {};
-      C.forEach((c) => { if (c.id) classNameById[c.id] = c.name || c.code || "Class"; });
+      C.forEach((c) => { if (c.id && c.name) classNameById[c.id] = c.name; });
       const countByClass: Record<string, number> = {};
       E.forEach((e) => { if (e.classId) countByClass[e.classId] = (countByClass[e.classId] || 0) + 1; });
       const coursePopularity = Object.entries(countByClass)
-        .map(([cid, students]) => ({ name: classNameById[cid] || "Class", students }))
+        .filter(([cid]) => !!classNameById[cid])
+        .map(([cid, students]) => ({ name: classNameById[cid], students }))
         .sort((a, b) => b.students - a.students)
         .slice(0, 6);
 
@@ -111,7 +130,7 @@ export default function CEOAnalyticsPage() {
       const topClass = coursePopularity[0];
       const highlights: string[] = [];
       if (peak && peak.newStudents > 0) highlights.push(`Peak enrolment month: ${peak.month} (+${peak.newStudents})`);
-      highlights.push(`Retention: ${retentionRate}% of enrolments active`);
+      if (retentionRate !== null) highlights.push(`Retention: ${retentionRate}% of enrolments in this period still active`);
       if (topClass) highlights.push(`Largest class: ${topClass.name} (${topClass.students} students)`);
       highlights.push(`Total revenue recorded: ${formatCurrency(totalRevenue)}`);
 
@@ -190,7 +209,7 @@ export default function CEOAnalyticsPage() {
           { label: "Active Courses", value: analyticsData.overview.totalCourses.toString(), icon: "📚", color: "bg-purple-500" },
           { label: "Total Revenue", value: formatCurrency(analyticsData.overview.totalRevenue), icon: "💰", color: "bg-yellow-500" },
           { label: "Satisfaction", value: analyticsData.overview.avgSatisfaction != null ? `${analyticsData.overview.avgSatisfaction}/5` : "—", icon: "⭐", color: "bg-orange-500" },
-          { label: "Retention", value: `${analyticsData.overview.retentionRate}%`, icon: "🔄", color: "bg-teal-500" },
+          { label: "Retention", value: analyticsData.overview.retentionRate === null ? "—" : `${analyticsData.overview.retentionRate}%`, icon: "🔄", color: "bg-teal-500" },
         ].map((stat, i) => (
           <div key={i} className="bg-white rounded-xl shadow p-4">
             <div className="flex flex-col items-center text-center">

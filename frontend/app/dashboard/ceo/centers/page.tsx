@@ -47,7 +47,8 @@ export default function CEOCentersPage() {
         setCenters(centerList.map((c: any) => {
           // Count students per center from real student data
           const centerStudents = studentList.filter((s: any) => s.centerId === c.id);
-          const centerStaff = userList.filter((u: any) => u.centerId === c.id);
+          // Staff = every role except student / parent / guest (same rule as the director centres page).
+          const centerStaff = userList.filter((u: any) => u.centerId === c.id && !!u.roleName && !["STUDENT", "PARENT", "GUEST"].includes(String(u.roleName).toUpperCase()));
           const centerPayments = paymentList.filter((p: any) => p.centerId === c.id && p.status === "COMPLETED");
           const centerRevenue = centerPayments.reduce((sum: number, p: any) => sum + (parseFloat(p.amount) || 0), 0);
 

@@ -4,16 +4,40 @@ import { useState, useEffect } from "react";
 import Cookies from "js-cookie";
 import { apiFetch } from "../../../../lib/api";
 
+// Backend statuses are upper case (AttendanceRecord.status).
+type AttendanceStatus = "PRESENT" | "ABSENT" | "LATE" | "EXCUSED";
+
 interface AttendanceRecord {
   id: string;
-  studentName: string;
-  class: string;
-  date: string;
-  status: "present" | "absent" | "late" | "excused";
+  studentName?: string;
+  sessionId?: string;
+  status: AttendanceStatus;
   checkInTime?: string;
   checkOutTime?: string;
+  createdAt?: string;
   notes?: string;
 }
+
+interface ClassOption {
+  id: string;
+  name: string;
+}
+
+const STATUS_LABELS: Record<AttendanceStatus, string> = {
+  PRESENT: "Present",
+  ABSENT: "Absent",
+  LATE: "Late",
+  EXCUSED: "Excused",
+};
+
+// Rows written before the backend normalised case may still be lower case.
+const normStatus = (s: unknown): AttendanceStatus =>
+  String(s ?? "").toUpperCase() as AttendanceStatus;
+
+// The record has no date column of its own: the day it belongs to is its check-in
+// (or, failing that, when it was marked).
+const recordDate = (r: AttendanceRecord) => (r.checkInTime || r.createdAt || "").slice(0, 10);
+const timeOf = (iso?: string) => (iso && iso.length >= 16 ? iso.slice(11, 16) : "");
 
 export default function CenterAdminAttendance() {
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
@@ -21,10 +45,13 @@ export default function CenterAdminAttendance() {
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
   const [selectedClass, setSelectedClass] = useState("all");
   const [searchTerm, setSearchTerm] = useState("");
+  const [classes, setClasses] = useState<ClassOption[]>([]);
+  // attendance record id -> class id, from the per-class attendance lists.
+  const [classByRecord, setClassByRecord] = useState<Record<string, string>>({});
 
   useEffect(() => {
     fetchAttendance();
-  }, [selectedDate, selectedClass]);
+  }, []);
 
   const fetchAttendance = async () => {
     setLoading(true);
@@ -43,10 +70,31 @@ export default function CenterAdminAttendance() {
         setAttendance([]);
         return;
       }
-      const data = await apiFetch(
-        `/api/attendance?centerId=${encodeURIComponent(centerId)}&date=${encodeURIComponent(selectedDate)}&class=${encodeURIComponent(selectedClass)}`
+      // The centre list ignores date/class params, so load it once and filter here.
+      const [data, classData] = await Promise.all([
+        apiFetch(`/api/attendance?centerId=${encodeURIComponent(centerId)}`),
+        apiFetch(`/api/classes?centerId=${encodeURIComponent(centerId)}`).catch(() => []),
+      ]);
+      const rows: any[] = Array.isArray(data) ? data : (data?.content || []);
+      setAttendance(rows.map((r) => ({ ...r, status: normStatus(r.status) })));
+
+      const classList: ClassOption[] = (Array.isArray(classData) ? classData : (classData?.content || []))
+        .filter((c: any) => c?.id)
+        .map((c: any) => ({ id: String(c.id), name: c.name || "" }));
+      setClasses(classList);
+
+      // A record only carries its sessionId; the backend resolves session -> class for
+      // ?classId=, so ask per class which records belong to it.
+      const perClass = await Promise.all(
+        classList.map((c) =>
+          apiFetch(`/api/attendance?classId=${encodeURIComponent(c.id)}`)
+            .then((list: any) => ({ id: c.id, list: Array.isArray(list) ? list : (list?.content || []) }))
+            .catch(() => ({ id: c.id, list: [] as any[] }))
+        )
       );
-      setAttendance(data.content || data || []);
+      const map: Record<string, string> = {};
+      perClass.forEach(({ id, list }) => list.forEach((r: any) => { if (r?.id) map[String(r.id)] = id; }));
+      setClassByRecord(map);
     } catch (error) {
       console.error("Failed to fetch attendance:", error);
       setAttendance([]);
@@ -79,27 +127,35 @@ export default function CenterAdminAttendance() {
     }
   };
 
-  const filteredAttendance = attendance.filter(record =>
+  const classNameById = new Map(classes.map((c) => [c.id, c.name]));
+
+  // Date and class are applied here (tiles follow the same filters as the table).
+  const scopedAttendance = attendance.filter(record =>
+    recordDate(record) === selectedDate &&
+    (selectedClass === "all" || classByRecord[record.id] === selectedClass)
+  );
+
+  const filteredAttendance = scopedAttendance.filter(record =>
     (record.studentName ?? "").toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   const stats = {
-    present: attendance.filter(r => r.status === "present").length,
-    absent: attendance.filter(r => r.status === "absent").length,
-    late: attendance.filter(r => r.status === "late").length,
-    excused: attendance.filter(r => r.status === "excused").length,
+    present: scopedAttendance.filter(r => r.status === "PRESENT").length,
+    absent: scopedAttendance.filter(r => r.status === "ABSENT").length,
+    late: scopedAttendance.filter(r => r.status === "LATE").length,
+    excused: scopedAttendance.filter(r => r.status === "EXCUSED").length,
   };
 
   const getStatusBadge = (status: AttendanceRecord["status"]) => {
-    const styles = {
-      present: "bg-green-100 text-green-800",
-      absent: "bg-red-100 text-red-800",
-      late: "bg-yellow-100 text-yellow-800",
-      excused: "bg-blue-100 text-blue-800",
+    const styles: Record<AttendanceStatus, string> = {
+      PRESENT: "bg-green-100 text-green-800",
+      ABSENT: "bg-red-100 text-red-800",
+      LATE: "bg-yellow-100 text-yellow-800",
+      EXCUSED: "bg-blue-100 text-blue-800",
     };
     return (
-      <span className={`px-2 py-1 rounded-full text-xs font-medium ${styles[status]}`}>
-        {status.charAt(0).toUpperCase() + status.slice(1)}
+      <span className={`px-2 py-1 rounded-full text-xs font-medium ${styles[status] || "bg-gray-100 text-gray-800"}`}>
+        {STATUS_LABELS[status] || status || "—"}
       </span>
     );
   };
@@ -151,9 +207,9 @@ export default function CenterAdminAttendance() {
               className="border border-gray-300 rounded-md px-3 py-2"
             >
               <option value="all">All Classes</option>
-              <option value="english-101">English 101</option>
-              <option value="english-102">English 102</option>
-              <option value="english-103">English 103</option>
+              {classes.map((c) => (
+                <option key={c.id} value={c.id}>{c.name || c.id}</option>
+              ))}
             </select>
           </div>
           <div className="flex-1">
@@ -204,12 +260,12 @@ export default function CenterAdminAttendance() {
               filteredAttendance.map((record) => (
                 <tr key={record.id} className="hover:bg-gray-50">
                   <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="font-medium text-gray-900">{record.studentName}</div>
+                    <div className="font-medium text-gray-900">{record.studentName || "—"}</div>
                   </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-gray-500">{record.class}</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-gray-500">{classNameById.get(classByRecord[record.id]) || "—"}</td>
                   <td className="px-6 py-4 whitespace-nowrap">{getStatusBadge(record.status)}</td>
-                  <td className="px-6 py-4 whitespace-nowrap text-gray-500">{record.checkInTime || "-"}</td>
-                  <td className="px-6 py-4 whitespace-nowrap text-gray-500">{record.checkOutTime || "-"}</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-gray-500">{timeOf(record.checkInTime) || "-"}</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-gray-500">{timeOf(record.checkOutTime) || "-"}</td>
                   <td className="px-6 py-4 whitespace-nowrap text-gray-500">{record.notes || "-"}</td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <select
@@ -217,10 +273,10 @@ export default function CenterAdminAttendance() {
                       onChange={(e) => updateStatus(record.id, e.target.value as AttendanceRecord["status"])}
                       className="text-sm border border-gray-300 rounded px-2 py-1"
                     >
-                      <option value="present">Present</option>
-                      <option value="absent">Absent</option>
-                      <option value="late">Late</option>
-                      <option value="excused">Excused</option>
+                      <option value="PRESENT">Present</option>
+                      <option value="ABSENT">Absent</option>
+                      <option value="LATE">Late</option>
+                      <option value="EXCUSED">Excused</option>
                     </select>
                   </td>
                 </tr>

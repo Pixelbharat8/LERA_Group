@@ -276,7 +276,9 @@ export default function ParentCommunicationPage() {
           messageVi: messageContent,
           type: "PARENT_MESSAGE",
           referenceType: "parent",
-          referenceId: senderId
+          referenceId: senderId,
+          // The centre inbox lists by centre; a parent login carries none, the child does.
+          centerId: children.find((c) => c.id === selectedChildId)?.centerId || undefined
         })
       });
 
@@ -309,6 +311,8 @@ export default function ParentCommunicationPage() {
         body: JSON.stringify({
           teacherId: meetingTeacherId,
           parentId: parentUserId,
+          // student_id is NOT NULL on the meeting — without it the request was rejected.
+          studentId: selectedChildId,
           scheduledAt: `${meetingDate}T${meetingTime}:00`,
           subject: "Meeting request",
           agenda: meetingReason,
@@ -327,7 +331,8 @@ export default function ParentCommunicationPage() {
           message: `Meeting requested for ${meetingDate} at ${meetingTime}. Reason: ${meetingReason}`,
           messageVi: `Yêu cầu họp ngày ${meetingDate} lúc ${meetingTime}. Lý do: ${meetingReason}`,
           type: "MEETING_REQUEST",
-          referenceType: "meeting"
+          referenceType: "meeting",
+          centerId: children.find((c) => c.id === selectedChildId)?.centerId || undefined
         })
       }).catch(() => {});
 

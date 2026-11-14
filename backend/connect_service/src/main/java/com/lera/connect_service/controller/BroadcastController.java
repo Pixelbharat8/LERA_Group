@@ -5,6 +5,7 @@ import com.lera.connect_service.repository.NotificationRepository;
 import com.lera.connect_service.security.AuthUser;
 import com.lera.connect_service.security.ConnectSecurity;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Example;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -21,6 +22,11 @@ import java.util.*;
 @RequiredArgsConstructor
 @PreAuthorize("hasAnyRole('SUPER_ADMIN','CHAIRMAN','CEO','DIRECTOR','CENTER_MANAGER','ACADEMIC_MANAGER')")
 public class BroadcastController {
+
+    /** referenceType of a broadcast history row whose recipients got individual notifications. */
+    public static final String LOG_REFERENCE_TYPE = "broadcast_log";
+    /** referenceType of the per-recipient notifications; their referenceId is the history row id. */
+    public static final String RECIPIENT_REFERENCE_TYPE = "broadcast";
 
     private final NotificationRepository notificationRepository;
 
@@ -50,9 +56,21 @@ public class BroadcastController {
         broadcast.put("content", b.getMessage());
         broadcast.put("type", b.getType() != null ? b.getType() : "ALL_PARENTS");
         broadcast.put("broadcastType", b.getType() != null ? b.getType() : "ALL_PARENTS");
-        broadcast.put("recipientCount", 0);
-        broadcast.put("sentBy", "Admin");
-        broadcast.put("senderName", "Admin");
+        // Real figures only. A history row (LOG_REFERENCE_TYPE) keeps its sender's user id in
+        // referenceId and its recipients are the notifications that point back at it. Older rows
+        // recorded neither, so they report null (unknown) instead of an invented 0 / "Admin".
+        boolean isLog = LOG_REFERENCE_TYPE.equals(b.getReferenceType());
+        Long recipientCount = null;
+        if (isLog && b.getId() != null) {
+            Notification probe = new Notification();
+            probe.setReferenceType(RECIPIENT_REFERENCE_TYPE);
+            probe.setReferenceId(b.getId());
+            recipientCount = notificationRepository.count(Example.of(probe));
+        }
+        broadcast.put("recipientCount", recipientCount);
+        broadcast.put("sentById", isLog ? b.getReferenceId() : null);
+        // true = history record of a targeted send (recipients were notified individually).
+        broadcast.put("recordOnly", isLog);
         broadcast.put("sentAt", b.getCreatedAt());
         broadcast.put("createdAt", b.getCreatedAt());
         broadcast.put("status", b.getIsRead() != null && b.getIsRead() ? "READ" : "SENT");
@@ -107,6 +125,12 @@ public class BroadcastController {
         broadcast.setMessage(message);
         broadcast.setType(type);
         broadcast.setCenterId(centerId);
+        // "recordOnly": the caller delivers a notification to each recipient itself and wants
+        // this row purely as the history entry (with the real sender and recipient count).
+        if (Boolean.TRUE.equals(request.get("recordOnly"))) {
+            broadcast.setReferenceType(LOG_REFERENCE_TYPE);
+            broadcast.setReferenceId(authUser.getUserId());
+        }
         broadcast.setIsRead(false);
         broadcast.setCreatedAt(LocalDateTime.now());
 
