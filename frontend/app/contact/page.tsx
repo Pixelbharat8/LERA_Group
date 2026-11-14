@@ -46,11 +46,13 @@ const defaultContactInfo: ContactInfo = {
   address: "95 Hải Đăng, khu đô thị Vinhomes Marina, phường An Biên, Hải Phòng",
   phone: "0387.633.141",
   email: "info@leraacademy.edu.vn",
-  workingHours: "8:00 AM - 9:00 PM",
-  workingDays: "Monday - Sunday",
+  // No default opening hours or Instagram/TikTok handles: nobody at LERA supplied them, so
+  // each is rendered only when a saved setting exists.
+  workingHours: "",
+  workingDays: "",
   facebookUrl: "https://www.facebook.com/profile.php?id=61580971978601",
-  instagramUrl: "https://instagram.com/leraacademy",
-  tiktokUrl: "https://tiktok.com/@leraacademy",
+  instagramUrl: "",
+  tiktokUrl: "",
   zaloUrl: "https://zalo.me/0387633141",
   mapEmbedUrl: "https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3727.5!2d106.7!3d20.87!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x314a7a9e81eb07c3%3A0x1234567890abcdef!2sVinhomes%20Marina!5e0!3m2!1sen!2s!4v1234567890"
 };
@@ -61,6 +63,14 @@ const defaultContactInfo: ContactInfo = {
 // all of it is a public commitment. The accordion now shows only what the FAQ editor has
 // published (Super Admin -> Public Website -> FAQ).
 const defaultFaqs: FaqItem[] = [];
+
+// The two admin editors save different key spellings (Chairman: contact_working_hours_en|vi;
+// Super Admin: working_hours[_vi], working_days[_vi], facebook_url ...) and older rows use
+// contact_hours / contact_days / social_*. Read all of them so any saved value shows.
+const hoursFrom = (s: Record<string, string>, vi: boolean) =>
+  s[`contact_working_hours_${vi ? "vi" : "en"}`] || (vi ? s.working_hours_vi : "") || s.working_hours || s.contact_hours || "";
+const daysFrom = (s: Record<string, string>, vi: boolean) =>
+  (vi ? s.working_days_vi || s.contact_days_vi : "") || s.working_days || s.contact_days || "";
 
 // Gallery images from LERA Academy (using centralized config)
 const galleryImages = GALLERY_IMAGES;
@@ -91,12 +101,12 @@ export default function ContactPage() {
             address: settings[`contact_address_${langKey}`] || settings.contact_address || defaultContactInfo.address,
             phone: settings.contact_phone || defaultContactInfo.phone,
             email: settings.contact_email || defaultContactInfo.email,
-            workingHours: settings[`contact_working_hours_${langKey}`] || settings.contact_hours || defaultContactInfo.workingHours,
-            workingDays: settings.contact_days || defaultContactInfo.workingDays,
-            facebookUrl: settings.social_facebook || defaultContactInfo.facebookUrl,
-            instagramUrl: settings.social_instagram || defaultContactInfo.instagramUrl,
-            tiktokUrl: settings.social_tiktok || defaultContactInfo.tiktokUrl,
-            zaloUrl: settings.social_zalo || defaultContactInfo.zaloUrl,
+            workingHours: hoursFrom(settings, language === 'VI'),
+            workingDays: daysFrom(settings, language === 'VI'),
+            facebookUrl: settings.facebook_url || settings.social_facebook || defaultContactInfo.facebookUrl,
+            instagramUrl: settings.instagram_url || settings.social_instagram || "",
+            tiktokUrl: settings.tiktok_url || settings.social_tiktok || "",
+            zaloUrl: settings.zalo_url || settings.social_zalo || defaultContactInfo.zaloUrl,
             mapEmbedUrl: settings.map_embed_url || defaultContactInfo.mapEmbedUrl,
           });
         }
@@ -127,7 +137,8 @@ export default function ContactPage() {
       setContactInfo(prev => ({
         ...prev,
         address: cmsData[`contact_address_${langKey}`] || cmsData.contact_address || defaultContactInfo.address,
-        workingHours: cmsData[`contact_working_hours_${langKey}`] || cmsData.contact_hours || defaultContactInfo.workingHours,
+        workingHours: hoursFrom(cmsData, language === 'VI'),
+        workingDays: daysFrom(cmsData, language === 'VI'),
       }));
     }
   }, [language, cmsData]);
@@ -285,6 +296,7 @@ export default function ContactPage() {
                     <a href={`mailto:${contactInfo.email}`} className="text-blue-600 hover:text-blue-800 transition-colors">{contactInfo.email}</a>
                   </div>
                 </div>
+                {(contactInfo.workingHours || contactInfo.workingDays) && (
                 <div className="flex items-start gap-4 group">
                   <div className="w-12 h-12 bg-blue-100 rounded-xl flex items-center justify-center group-hover:bg-blue-200 transition-colors">
                     <span className="text-2xl">🕐</span>
@@ -292,9 +304,10 @@ export default function ContactPage() {
                   <div>
                     <p className="font-semibold text-gray-900">{language === "EN" ? "Working Hours" : "Giờ làm việc"}</p>
                     <p className="text-gray-600">{contactInfo.workingHours}</p>
-                    <p className="text-gray-500 text-sm">{language === "EN" ? contactInfo.workingDays : "Thứ Hai - Chủ Nhật"}</p>
+                    {contactInfo.workingDays && <p className="text-gray-500 text-sm">{contactInfo.workingDays}</p>}
                   </div>
                 </div>
+                )}
               </div>
               
               {/* Social Links */}
@@ -304,12 +317,16 @@ export default function ContactPage() {
                   <a href={contactInfo.facebookUrl} target="_blank" rel="noopener noreferrer" className="w-10 h-10 bg-blue-600 text-white rounded-full flex items-center justify-center hover:bg-blue-700 transition-colors hover:scale-110">
                     <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M18.77 7.46H14.5v-1.9c0-.9.6-1.1 1-1.1h3V.5h-4.33C10.24.5 9.5 3.44 9.5 5.32v2.15h-3v4h3v12h5v-12h3.85l.42-4z"/></svg>
                   </a>
+                  {contactInfo.instagramUrl && (
                   <a href={contactInfo.instagramUrl} target="_blank" rel="noopener noreferrer" className="w-10 h-10 bg-gradient-to-br from-purple-600 to-pink-500 text-white rounded-full flex items-center justify-center hover:opacity-90 transition-all hover:scale-110">
                     <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zm0-2.163c-3.259 0-3.667.014-4.947.072-4.358.2-6.78 2.618-6.98 6.98-.059 1.281-.073 1.689-.073 4.948 0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98-1.281-.059-1.69-.073-4.949-.073zm0 5.838c-3.403 0-6.162 2.759-6.162 6.162s2.759 6.163 6.162 6.163 6.162-2.759 6.162-6.163c0-3.403-2.759-6.162-6.162-6.162zm0 10.162c-2.209 0-4-1.79-4-4 0-2.209 1.791-4 4-4s4 1.791 4 4c0 2.21-1.791 4-4 4zm6.406-11.845c-.796 0-1.441.645-1.441 1.44s.645 1.44 1.441 1.44c.795 0 1.439-.645 1.439-1.44s-.644-1.44-1.439-1.44z"/></svg>
                   </a>
+                  )}
+                  {contactInfo.tiktokUrl && (
                   <a href={contactInfo.tiktokUrl} target="_blank" rel="noopener noreferrer" className="w-10 h-10 bg-black text-white rounded-full flex items-center justify-center hover:bg-gray-800 transition-all hover:scale-110">
                     <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z"/></svg>
                   </a>
+                  )}
                   <a href={contactInfo.zaloUrl} target="_blank" rel="noopener noreferrer" className="w-10 h-10 bg-blue-500 text-white rounded-full flex items-center justify-center hover:bg-blue-600 transition-all hover:scale-110">
                     <span className="text-xs font-bold">Zalo</span>
                   </a>

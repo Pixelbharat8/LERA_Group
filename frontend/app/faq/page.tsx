@@ -9,96 +9,22 @@ import { publicFetch } from "../../lib/api";
 interface FAQ {
   id: string;
   question: string;
-  questionVi?: string;
+  questionVi?: string | null;
+  questionVI?: string | null;
   answer: string;
-  answerVi?: string;
+  answerVi?: string | null;
+  answerVI?: string | null;
   category?: string;
   order?: number;
 }
 
-// Fallback FAQ data
-const fallbackFAQs: FAQ[] = [
-  {
-    id: "1",
-    question: "What age groups do you teach?",
-    questionVi: "LERA Academy dạy cho độ tuổi nào?",
-    answer: "LERA Academy offers programs for learners of all ages, from 3 years old to adults. We have specialized programs for Kids (3-6), Primary (7-11), Secondary (12-15), High School (16-18), and Adults (18+).",
-    answerVi: "LERA Academy cung cấp chương trình cho học viên mọi lứa tuổi, từ 3 tuổi đến người lớn. Chúng tôi có các chương trình chuyên biệt cho Mầm non (3-6 tuổi), Tiểu học (7-11 tuổi), THCS (12-15 tuổi), THPT (16-18 tuổi), và Người lớn (18+).",
-    category: "General",
-  },
-  {
-    id: "2",
-    question: "Who are your teachers?",
-    questionVi: "Giáo viên của LERA là ai?",
-    answer: "Our teaching staff consists of highly qualified native English speakers and experienced local teachers. All teachers have relevant teaching certifications (TEFL, TESOL, CELTA) and undergo rigorous training before joining our team.",
-    answerVi: "Đội ngũ giảng dạy của chúng tôi bao gồm các giáo viên bản ngữ có trình độ cao và giáo viên Việt Nam giàu kinh nghiệm. Tất cả giáo viên đều có chứng chỉ giảng dạy (TEFL, TESOL, CELTA) và trải qua quá trình đào tạo nghiêm ngặt.",
-    category: "Teachers",
-  },
-  {
-    id: "3",
-    question: "What is the class size?",
-    questionVi: "Sĩ số lớp học là bao nhiêu?",
-    answer: "We maintain small class sizes to ensure personalized attention. Our group classes typically have 6-12 students, while semi-private classes have 2-4 students. We also offer 1-on-1 private tutoring.",
-    answerVi: "Chúng tôi duy trì sĩ số lớp nhỏ để đảm bảo sự chú ý cá nhân hóa. Lớp nhóm thường có 6-12 học viên, lớp bán tư có 2-4 học viên. Chúng tôi cũng cung cấp dịch vụ gia sư 1-1.",
-    category: "Classes",
-  },
-  {
-    id: "4",
-    question: "What teaching methodology do you use?",
-    questionVi: "LERA sử dụng phương pháp giảng dạy gì?",
-    answer: "We use the Communicative Language Teaching (CLT) approach, combined with modern interactive methods. Our lessons focus on practical communication skills through activities, games, discussions, and real-life scenarios.",
-    answerVi: "Chúng tôi sử dụng phương pháp Giao tiếp Ngôn ngữ (CLT), kết hợp với các phương pháp tương tác hiện đại. Bài học tập trung vào kỹ năng giao tiếp thực tế thông qua hoạt động, trò chơi, thảo luận và tình huống thực tế.",
-    category: "Teaching",
-  },
-  {
-    id: "5",
-    question: "How much does it cost?",
-    questionVi: "Học phí là bao nhiêu?",
-    answer: "Our fees vary depending on the program type, duration, and class format. Please contact us or visit your nearest center for detailed pricing. We offer flexible payment plans and special discounts for early registration and siblings.",
-    answerVi: "Học phí phụ thuộc vào loại chương trình, thời lượng và hình thức lớp học. Vui lòng liên hệ hoặc đến trung tâm gần nhất để biết chi tiết. Chúng tôi có nhiều gói thanh toán linh hoạt và ưu đãi đặc biệt cho đăng ký sớm và anh chị em.",
-    category: "Pricing",
-  },
-  {
-    id: "6",
-    question: "Do you offer trial classes?",
-    questionVi: "LERA có lớp học thử không?",
-    answer: "Yes! We offer free trial classes so you can experience our teaching quality firsthand. Contact us to schedule a free assessment and trial lesson at your preferred center.",
-    answerVi: "Có! Chúng tôi cung cấp lớp học thử miễn phí để bạn trải nghiệm chất lượng giảng dạy. Liên hệ để đặt lịch kiểm tra trình độ và buổi học thử miễn phí tại trung tâm bạn chọn.",
-    category: "General",
-  },
-  {
-    id: "7",
-    question: "What certifications can students earn?",
-    questionVi: "Học viên có thể nhận được chứng chỉ gì?",
-    answer: "Students receive LERA Academy certificates upon course completion. We also prepare students for international exams including Cambridge (KET, PET, FCE), IELTS, and TOEFL. Many of our students achieve excellent scores in these exams.",
-    answerVi: "Học viên nhận chứng chỉ LERA Academy khi hoàn thành khóa học. Chúng tôi cũng chuẩn bị cho học viên các kỳ thi quốc tế như Cambridge (KET, PET, FCE), IELTS và TOEFL. Nhiều học viên đạt điểm số xuất sắc trong các kỳ thi này.",
-    category: "Certifications",
-  },
-  {
-    id: "8",
-    question: "What are your center locations?",
-    questionVi: "Các trung tâm của LERA ở đâu?",
-    answer: "LERA Academy has multiple centers across the city for your convenience. Visit our Centers page or contact us to find the nearest location to your home or workplace.",
-    answerVi: "LERA Academy có nhiều trung tâm trong thành phố để thuận tiện cho bạn. Xem trang Trung tâm hoặc liên hệ để tìm địa điểm gần nhà hoặc nơi làm việc nhất.",
-    category: "General",
-  },
-  {
-    id: "9",
-    question: "Can parents track their child's progress?",
-    questionVi: "Phụ huynh có thể theo dõi tiến độ con em không?",
-    answer: "Absolutely! Parents have access to our online portal where they can view attendance, grades, homework, and teacher feedback. We also provide regular progress reports and parent-teacher meetings.",
-    answerVi: "Hoàn toàn được! Phụ huynh có quyền truy cập cổng thông tin trực tuyến để xem điểm danh, điểm số, bài tập và phản hồi của giáo viên. Chúng tôi cũng cung cấp báo cáo tiến độ định kỳ và họp phụ huynh-giáo viên.",
-    category: "Parents",
-  },
-  {
-    id: "10",
-    question: "Do you offer online classes?",
-    questionVi: "LERA có lớp học trực tuyến không?",
-    answer: "Yes, we offer hybrid learning options including fully online classes and blended learning. Our online platform provides interactive lessons, video calls with teachers, and digital learning materials.",
-    answerVi: "Có, chúng tôi cung cấp các lựa chọn học tập kết hợp bao gồm lớp học hoàn toàn trực tuyến và học tập kết hợp. Nền tảng trực tuyến cung cấp bài học tương tác, cuộc gọi video với giáo viên và tài liệu học tập số.",
-    category: "Classes",
-  },
-];
+// No built-in FAQs. The ten that used to sit here were invented copy (teacher certifications,
+// class sizes, payment plans, online classes ...) presented as LERA's answers. The page shows
+// only what the FAQ editor has published; with none, it says so and points to Contact.
+
+// The API emits questionVI/answerVI (entity field names); older payloads used questionVi/answerVi.
+const viQuestion = (f: FAQ) => f.questionVI || f.questionVi || f.question || "";
+const viAnswer = (f: FAQ) => f.answerVI || f.answerVi || f.answer || "";
 
 export default function FAQPage() {
   const { language } = useLanguage();
@@ -116,10 +42,10 @@ export default function FAQPage() {
   const fetchFAQs = async () => {
     try {
       const data = await publicFetch("/api/faqs/public");
-      setFaqs(Array.isArray(data) ? data : data.content || fallbackFAQs);
+      setFaqs(Array.isArray(data) ? data : Array.isArray(data?.content) ? data.content : []);
     } catch (error) {
       console.error("Error fetching FAQs:", error);
-      setFaqs(fallbackFAQs);
+      setFaqs([]);
     } finally {
       setLoading(false);
     }
@@ -129,8 +55,8 @@ export default function FAQPage() {
 
   const filteredFAQs = faqs.filter((faq) => {
     const matchesCategory = selectedCategory === "all" || faq.category === selectedCategory;
-    const question = isVietnamese ? faq.questionVi || faq.question : faq.question;
-    const answer = isVietnamese ? faq.answerVi || faq.answer : faq.answer;
+    const question = (isVietnamese ? viQuestion(faq) : faq.question) || "";
+    const answer = (isVietnamese ? viAnswer(faq) : faq.answer) || "";
     const matchesSearch =
       question.toLowerCase().includes(searchTerm.toLowerCase()) ||
       answer.toLowerCase().includes(searchTerm.toLowerCase());
@@ -229,6 +155,15 @@ export default function FAQPage() {
                 <div className="animate-spin w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full mx-auto mb-4"></div>
                 <p className="text-gray-500">Loading FAQs...</p>
               </div>
+            ) : faqs.length === 0 ? (
+              <div className="text-center py-12">
+                <h3 className="text-xl font-semibold text-gray-900 mb-2">
+                  {isVietnamese ? "Chưa có câu hỏi nào được đăng" : "No questions have been published yet"}
+                </h3>
+                <p className="text-gray-500">
+                  {isVietnamese ? "Vui lòng liên hệ với chúng tôi — chúng tôi sẵn sàng giải đáp." : "Please contact us — we are happy to answer anything."}
+                </p>
+              </div>
             ) : filteredFAQs.length === 0 ? (
               <div className="text-center py-12">
                 <div className="text-6xl mb-4">🤔</div>
@@ -253,7 +188,7 @@ export default function FAQPage() {
                           {index + 1}
                         </span>
                         <h3 className="text-lg font-semibold text-gray-900 pr-4">
-                          {isVietnamese ? faq.questionVi || faq.question : faq.question}
+                          {isVietnamese ? viQuestion(faq) : faq.question}
                         </h3>
                       </div>
                       <span
@@ -283,7 +218,7 @@ export default function FAQPage() {
                     >
                       <div className="px-6 pb-5 pl-[4.5rem]">
                         <p className="text-gray-600 leading-relaxed">
-                          {isVietnamese ? faq.answerVi || faq.answer : faq.answer}
+                          {isVietnamese ? viAnswer(faq) : faq.answer}
                         </p>
                         {faq.category && (
                           <span className="inline-block mt-3 px-3 py-1 bg-blue-50 text-blue-600 text-sm rounded-full">

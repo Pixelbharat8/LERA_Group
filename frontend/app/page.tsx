@@ -62,6 +62,8 @@ const courseImages: Record<string, string> = {
   "PHONICS": COURSE_IMAGES["phonics"],
 };
 
+const citySlug = (city?: string) => (city || "").toLowerCase().replace(/\s+/g, "-");
+
 export default function Home() {
   const { language, t } = useLanguage();
   const { settings: siteSettings, getSetting } = useWebsiteSettings();
@@ -105,18 +107,17 @@ export default function Home() {
   useEffect(() => {
     if (rawCourses.length > 0) {
       setCourses(rawCourses.map((c: any) => {
-        // Format age display - show 2.5 for STARTERS
-        let ageDisplay = "All ages";
+        // Ages come from the course record; blank when the record has none.
+        let ageDisplay = "";
         if (c.ageFrom && c.ageTo) {
-          const ageFromDisplay = c.code === "STARTERS" ? "2.5" : c.ageFrom;
-          const ageToDisplay = c.ageTo >= 99 ? "+" : `-${c.ageTo}`;
-          ageDisplay = c.ageTo >= 99 ? `${ageFromDisplay}+` : `${ageFromDisplay}-${c.ageTo}`;
+          ageDisplay = c.ageTo >= 99 ? `${c.ageFrom}+` : `${c.ageFrom}-${c.ageTo}`;
         }
         return {
           id: codeToSlug[c.code] || c.code?.toLowerCase() || c.id,
+          programId: c.id,
           title: language === "VI" && c.nameVi ? c.nameVi : c.name,
           age: ageDisplay,
-          image: courseImages[c.code] || c.imageUrl || "https://images.unsplash.com/photo-1503454537195-1dcabb73ffb9?w=400&h=300&fit=crop",
+          image: c.imageUrl || courseImages[c.code] || COURSE_IMAGES["default"],
           color: c.color || "bg-blue-500"
         };
       }));
@@ -164,8 +165,8 @@ export default function Home() {
             role: t.studentName ? `Parent of ${t.studentName}` : "Parent",
             text: language === "VI" && t.contentVi ? t.contentVi : t.content,
             rating: t.rating || 5,
-            // Use the real parent photo when provided, else a distinct stock face.
-            image: t.parentImage || t.imageUrl || TESTIMONIAL_FACES[i % TESTIMONIAL_FACES.length],
+            // Real photo only (entity field is avatarUrl). No photo → initials, never a stock face.
+            image: t.avatarUrl || t.parentImage || t.imageUrl || "",
           })));
         }
       }
@@ -174,46 +175,14 @@ export default function Home() {
     }
   };
 
-  // English course codes that we support
-  const ENGLISH_COURSE_CODES = ["STARTERS", "EXPLORERS", "PRIMARY", "TEENS", "IELTS_SAT", "BUSINESS", "CONVERSATION", "PHONICS"];
-
   const fetchCourses = async () => {
     try {
       const res = await fetch(apiUrl("/api/courses/active"));
       if (res.ok) {
         const data = await res.json();
+        // Every active course the API returns is shown; the effect above maps them for display.
         if (Array.isArray(data) && data.length > 0) {
-          // Filter only English courses (category === 'ENGLISH' or valid English course codes)
-          const englishCourses = data.filter((c: any) => 
-            c.category === 'ENGLISH' || 
-            ENGLISH_COURSE_CODES.includes(c.code) ||
-            c.name?.includes('LERA') ||
-            c.name?.includes('English') ||
-            c.name?.includes('IELTS')
-          );
-          
-          // Only use API data if it returns English courses
-          if (englishCourses.length > 0) {
-            setRawCourses(englishCourses);
-            setCourses(englishCourses.map((c: any) => {
-              // Format age display - show 2.5 for STARTERS
-              let ageDisplay = "All ages";
-              if (c.ageFrom && c.ageTo) {
-                const ageFromDisplay = c.code === "STARTERS" ? "2.5" : c.ageFrom;
-                ageDisplay = c.ageTo >= 99 ? `${ageFromDisplay}+` : `${ageFromDisplay}-${c.ageTo}`;
-              }
-              return {
-                id: codeToSlug[c.code] || c.code?.toLowerCase() || c.id,
-                title: language === "VI" && c.nameVi ? c.nameVi : c.name,
-                age: ageDisplay,
-                image: courseImages[c.code] || c.imageUrl || COURSE_IMAGES["default"],
-                color: c.color || "bg-blue-500"
-              };
-            }));
-          } else {
-            // API returned non-English courses, keep using fallback (displayCourses)
-            console.log("API returned non-English courses, using fallback");
-          }
+          setRawCourses(data.filter((c: any) => c.isActive !== false));
         }
       }
     } catch (err) {
@@ -253,7 +222,8 @@ export default function Home() {
       const res = await fetch(apiUrl("/api/centers"));
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data)) setCenters(data);
+        // Center has `status`, not isActive — an inactive centre must not be offered.
+        if (Array.isArray(data)) setCenters(data.filter((c: any) => String(c.status || "").toUpperCase() === "ACTIVE"));
       }
     } catch (err) {
       console.error("Error fetching centers:", err);
@@ -292,10 +262,16 @@ export default function Home() {
     e.preventDefault();
     try {
       // Submit to leads API
+      // Structured ids only when they are real: the programme id from the API, and a centre id
+      // only when the chosen city has exactly one active centre (never guess between several).
+      const chosenCourse: any = displayCourses.find((c: any) => c.id === formData.course);
+      const cityCentres = centers.filter((c: any) => citySlug(c.city || c.province) === formData.city);
       const leadData = {
         parentName: formData.fullName,
         parentPhone: formData.phone,
-        notes: `[Trial / placement funnel] Course: ${formData.course}, City: ${formData.city}`,
+        interestedProgramId: chosenCourse?.programId || undefined,
+        centerId: formData.city && cityCentres.length === 1 ? cityCentres[0].id : undefined,
+        notes: `[Trial / placement funnel] Course: ${chosenCourse?.title || formData.course}, City: ${formData.city}`,
         utmSource: TRIAL_BOOKING_LEAD_CONTEXT.utmSource,
         utmMedium: TRIAL_BOOKING_LEAD_CONTEXT.utmMedium,
         utmCampaign: "homepage",
@@ -487,11 +463,13 @@ export default function Home() {
                         <option value="">{language === "EN" ? "Select a course *" : "Vui lòng chọn khoá học *"}</option>
                         {displayCourses.map((c) => (
                           <option key={c.id} value={c.id}>
-                            {c.title} ({c.age} {language === "EN" ? "years" : "tuổi"})
+                            {c.title}{c.age ? ` (${c.age} ${language === "EN" ? "years" : "tuổi"})` : ""}
                           </option>
                         ))}
                       </select>
                     </div>
+                    {/* Cities come only from real active centres; with none loaded the question is omitted. */}
+                    {centers.some((c: any) => c.city || c.province) && (
                     <div>
                       <select
                         value={formData.city}
@@ -501,21 +479,12 @@ export default function Home() {
                         style={{ backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='%236b7280'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M19 9l-7 7-7-7'%3E%3C/path%3E%3C/svg%3E")`, backgroundRepeat: 'no-repeat', backgroundPosition: 'right 0.75rem center', backgroundSize: '1.25rem' }}
                       >
                         <option value="">{language === "EN" ? "Select city/province *" : "Vui lòng chọn tỉnh/thành phố *"}</option>
-                        {centers.length > 0 ? (
-                          // Dynamic cities from centers API (deduplicated)
-                          Array.from(new Set(centers.map((c: any) => c.city || c.province).filter(Boolean))).map((city: any) => (
-                            <option key={city} value={city.toLowerCase().replace(/\s+/g, '-')}>{city}</option>
-                          ))
-                        ) : (
-                          <>
-                            <option value="hai-phong">Hải Phòng</option>
-                            <option value="ha-noi">Hà Nội</option>
-                            <option value="ho-chi-minh">Hồ Chí Minh</option>
-                            <option value="da-nang">Đà Nẵng</option>
-                          </>
-                        )}
+                        {Array.from(new Set(centers.map((c: any) => c.city || c.province).filter(Boolean))).map((city: any) => (
+                          <option key={city} value={citySlug(city)}>{city}</option>
+                        ))}
                       </select>
                     </div>
+                    )}
                     
                     <div className="flex items-start gap-2 sm:gap-3 text-xs sm:text-sm lg:text-base text-gray-600">
                       <input type="checkbox" required className="mt-0.5 sm:mt-1 w-4 h-4 lg:w-5 lg:h-5 text-blue-600 rounded flex-shrink-0" />
@@ -647,13 +616,15 @@ export default function Home() {
                     sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 33vw"
                     className="object-cover group-hover:scale-105 transition-transform duration-500"
                   />
+                  {course.age && (
                   <div className="absolute bottom-3 left-4 bg-white/95 text-gray-800 text-xs px-3 py-1 rounded-full font-semibold shadow-sm">
                     {t("agesLabel")} {course.age}
                   </div>
+                  )}
                 </div>
                 <div className="p-6">
                   <h3 className="text-xl font-bold text-brand-navy mb-1">{course.title}</h3>
-                  <p className="text-gray-500 mb-4">{course.age} {language === "EN" ? "years old" : "tuổi"}</p>
+                  {course.age && <p className="text-gray-500 mb-4">{course.age} {language === "EN" ? "years old" : "tuổi"}</p>}
                   <span className="inline-flex items-center gap-2 text-blue-600 font-semibold">
                     {t("learnMore")}
                     <span className="group-hover:translate-x-1 transition-transform">→</span>
@@ -806,13 +777,20 @@ export default function Home() {
               “{displayTestimonials[currentTestimonial % displayTestimonials.length]?.text}”
             </p>
             <div className="mt-8 flex items-center justify-center gap-4">
+              {displayTestimonials[currentTestimonial % displayTestimonials.length]?.image ? (
               <SmartImage
-                src={displayTestimonials[currentTestimonial % displayTestimonials.length]?.image || TESTIMONIAL_FACES[currentTestimonial % TESTIMONIAL_FACES.length]}
+                src={displayTestimonials[currentTestimonial % displayTestimonials.length]?.image}
                 alt={displayTestimonials[currentTestimonial % displayTestimonials.length]?.name || "Parent"}
                 width={56}
                 height={56}
                 className="w-14 h-14 rounded-full object-cover border border-gray-100"
               />
+              ) : (
+                <div aria-hidden className="w-14 h-14 rounded-full bg-blue-100 text-brand-navy font-bold flex items-center justify-center border border-gray-100">
+                  {String(displayTestimonials[currentTestimonial % displayTestimonials.length]?.name || "")
+                    .trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w: string) => w[0]?.toUpperCase()).join("") || "•"}
+                </div>
+              )}
               <div className="text-left">
                 <h4 className="font-bold text-brand-navy">{displayTestimonials[currentTestimonial % displayTestimonials.length]?.name}</h4>
                 <p className="text-sm text-gray-500">{displayTestimonials[currentTestimonial % displayTestimonials.length]?.role}</p>

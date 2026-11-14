@@ -15,16 +15,19 @@ export default function ScholarshipsPage() {
   const EN = language !== "VI";
   const { c } = usePageContent("scholarships");
 
+  // benefit1 (the discount size) and step3 (the turnaround promise) have no built-in wording:
+  // a percentage or a deadline is a commitment only LERA can make, so each appears only once
+  // it has been written in Website Content → Scholarships.
   const benefits = [
-    c("benefit1", EN ? "Up to 50% off tuition for qualifying students" : "Giảm tới 50% học phí cho học viên đủ điều kiện"),
+    c("benefit1", ""),
     c("benefit2", EN ? "Free placement test & learning consultation" : "Kiểm tra trình độ & tư vấn học tập miễn phí"),
     c("benefit3", EN ? "Priority enrolment into small Cambridge-aligned classes" : "Ưu tiên ghi danh lớp nhỏ theo chuẩn Cambridge"),
-  ];
+  ].filter(Boolean);
   const steps = [
     c("step1", EN ? "Register your interest below or book a free trial." : "Đăng ký quan tâm bên dưới hoặc đặt học thử miễn phí."),
     c("step2", EN ? "Take a short placement assessment at the centre." : "Làm bài kiểm tra xếp lớp ngắn tại trung tâm."),
-    c("step3", EN ? "Receive your scholarship offer within 3 working days." : "Nhận suất học bổng trong vòng 3 ngày làm việc."),
-  ];
+    c("step3", ""),
+  ].filter(Boolean);
 
   return (
     <div className="min-h-screen bg-white">

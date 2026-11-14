@@ -12,6 +12,7 @@ import { useWebsiteSettings } from "@/hooks/useWebsiteSettings";
 
 interface CourseData {
   id: string;
+  programId?: string; // real course_programs id, when the course came from the API
   code: string;
   name: string;
   nameVi?: string;
@@ -198,83 +199,93 @@ export default function CourseDetailPage() {
     fetchCourseData();
   }, [slug]);
 
+  const showBuiltInFallback = () => {
+    setCourse(defaultCourseData[slug] || null);
+    setOtherCourses(
+      Object.entries(defaultCourseData)
+        .filter(([key]) => key !== slug)
+        .slice(0, 3)
+        .map(([_, c]) => c)
+    );
+  };
+
+  const slugForCode = (code?: string) =>
+    Object.entries(slugToCode).find(([_, c]) => c === code)?.[0] || (code ? code.toLowerCase() : "");
+
   const fetchCourseData = async () => {
     try {
-      // Try to fetch all courses from API
-      const courses = await publicFetch("/api/courses/active").catch(() => []);
-      
-      if (Array.isArray(courses) && courses.length > 0) {
-        // Find the current course by slug or code
-        const courseCode = slugToCode[slug];
-        const foundCourse = courses.find((c: any) => 
-          c.code === courseCode || 
-          c.id === slug || 
-          c.code?.toLowerCase() === slug?.replace(/-/g, '_')
-        );
-        
-        if (foundCourse) {
-          // Map API data to our format
-          const mappedCourse: CourseData = {
-            id: slug,
-            code: foundCourse.code,
-            name: foundCourse.name,
-            nameVi: foundCourse.nameVi || foundCourse.name,
-            description: foundCourse.description,
-            descriptionVi: foundCourse.descriptionVi || foundCourse.description,
-            ageFrom: foundCourse.ageFrom,
-            ageTo: foundCourse.ageTo,
-            durationWeeks: foundCourse.durationWeeks || 12,
-            sessionsPerWeek: foundCourse.sessionsPerWeek || 2,
-            maxClassSize: foundCourse.maxClassSize || 12,
-            level: foundCourse.level || "All levels",
-            levelVi: foundCourse.levelVi || "Mọi trình độ",
-            color: foundCourse.color || defaultCourseData[slug]?.color || "blue",
-            icon: foundCourse.icon || defaultCourseData[slug]?.icon || "📚",
-            curriculum: foundCourse.curriculum || defaultCourseData[slug]?.curriculum || [],
-            curriculumVi: foundCourse.curriculumVi || defaultCourseData[slug]?.curriculumVi || [],
-            benefits: foundCourse.benefits || defaultCourseData[slug]?.benefits || [],
-            benefitsVi: foundCourse.benefitsVi || defaultCourseData[slug]?.benefitsVi || [],
-            imageUrl: foundCourse.imageUrl,
-            price: foundCourse.price
-          };
-          setCourse(mappedCourse);
-          
-          // Get other courses for recommendations
-          const others = courses
-            .filter((c: any) => c.code !== courseCode)
-            .slice(0, 3)
-            .map((c: any) => ({
-              id: Object.entries(slugToCode).find(([_, code]) => code === c.code)?.[0] || c.code?.toLowerCase(),
-              code: c.code,
-              name: c.name,
-              nameVi: c.nameVi || c.name,
-              ageFrom: c.ageFrom,
-              ageTo: c.ageTo,
-              color: c.color || defaultCourseData[Object.entries(slugToCode).find(([_, code]) => code === c.code)?.[0] || ""]?.color || "blue",
-              icon: c.icon || defaultCourseData[Object.entries(slugToCode).find(([_, code]) => code === c.code)?.[0] || ""]?.icon || "📚"
-            }));
-          setOtherCourses(others);
-        } else {
-          // Use default data if course not found in API
-          setCourse(defaultCourseData[slug] || null);
-          const others = Object.entries(defaultCourseData)
-            .filter(([key]) => key !== slug)
-            .slice(0, 3)
-            .map(([_, c]) => c);
-          setOtherCourses(others);
-        }
-      } else {
-        // Use default data if API fails
-        setCourse(defaultCourseData[slug] || null);
-        const others = Object.entries(defaultCourseData)
-          .filter(([key]) => key !== slug)
-          .slice(0, 3)
-          .map(([_, c]) => c);
-        setOtherCourses(others);
+      // null = the request failed (unknown); an array = the API's answer, even when empty.
+      const courses = await publicFetch("/api/courses/active").catch(() => null);
+
+      if (!Array.isArray(courses)) {
+        // API unreachable: the built-in page is the best we have.
+        showBuiltInFallback();
+        return;
       }
+
+      // Resolve by the course's real code, so a newly created course has a page too.
+      const wanted = (slugToCode[slug] || slug || "").toLowerCase().replace(/-/g, "_");
+      const foundCourse = courses.find((c: any) =>
+        c.isActive !== false && (
+          String(c.code || "").toLowerCase().replace(/-/g, "_") === wanted ||
+          c.id === slug
+        )
+      );
+
+      if (!foundCourse) {
+        // The API answered and this course is not among the active ones (inactive or
+        // nonexistent): show not-found, never the built-in page and its lead form.
+        setCourse(null);
+        setOtherCourses([]);
+        return;
+      }
+
+      // Map API data to our format. Duration / sessions / class size / level stay empty when
+      // the record has none — the page omits those tiles rather than printing a made-up number.
+      const mappedCourse: CourseData = {
+        id: slug,
+        programId: foundCourse.id,
+        code: foundCourse.code,
+        name: foundCourse.name,
+        nameVi: foundCourse.nameVi || foundCourse.name,
+        description: foundCourse.description,
+        descriptionVi: foundCourse.descriptionVi || foundCourse.description,
+        ageFrom: foundCourse.ageFrom,
+        ageTo: foundCourse.ageTo,
+        durationWeeks: foundCourse.durationWeeks ?? undefined,
+        sessionsPerWeek: foundCourse.sessionsPerWeek ?? undefined,
+        maxClassSize: foundCourse.maxClassSize ?? undefined,
+        level: foundCourse.level || undefined,
+        levelVi: foundCourse.levelVi || undefined,
+        color: foundCourse.color || defaultCourseData[slug]?.color || "blue",
+        icon: foundCourse.icon || defaultCourseData[slug]?.icon || "📚",
+        curriculum: foundCourse.curriculum || defaultCourseData[slug]?.curriculum || [],
+        curriculumVi: foundCourse.curriculumVi || defaultCourseData[slug]?.curriculumVi || [],
+        benefits: foundCourse.benefits || defaultCourseData[slug]?.benefits || [],
+        benefitsVi: foundCourse.benefitsVi || defaultCourseData[slug]?.benefitsVi || [],
+        imageUrl: foundCourse.imageUrl,
+        price: foundCourse.price
+      };
+      setCourse(mappedCourse);
+
+      // Get other courses for recommendations
+      const others = courses
+        .filter((c: any) => c.isActive !== false && c.code !== foundCourse.code)
+        .slice(0, 3)
+        .map((c: any) => ({
+          id: slugForCode(c.code) || c.id,
+          code: c.code,
+          name: c.name,
+          nameVi: c.nameVi || c.name,
+          ageFrom: c.ageFrom,
+          ageTo: c.ageTo,
+          color: c.color || defaultCourseData[slugForCode(c.code)]?.color || "blue",
+          icon: c.icon || defaultCourseData[slugForCode(c.code)]?.icon || "📚"
+        }));
+      setOtherCourses(others);
     } catch (error) {
       console.error("Error fetching course data:", error);
-      setCourse(defaultCourseData[slug] || null);
+      showBuiltInFallback();
     } finally {
       setIsLoading(false);
     }
@@ -286,7 +297,7 @@ export default function CourseDetailPage() {
       if (course.ageTo >= 99) return `${course.ageFrom}+`;
       return `${course.ageFrom}-${course.ageTo}`;
     }
-    return "All ages";
+    return "";
   };
 
   if (isLoading) {
@@ -335,7 +346,8 @@ export default function CourseDetailPage() {
         parentEmail: formData.email,
         studentName: formData.childName,
         studentAge: formData.age ? parseInt(formData.age) : null,
-        notes: `[Trial / placement funnel] Course: ${language === "EN" ? course.name : course.nameVi} (${getAgeDisplay(course)} years)`,
+        interestedProgramId: course.programId || undefined,
+        notes: `[Trial / placement funnel] Course: ${language === "EN" ? course.name : course.nameVi}${getAgeDisplay(course) ? ` (${getAgeDisplay(course)} years)` : ""}`,
         utmSource: TRIAL_BOOKING_LEAD_CONTEXT.utmSource,
         utmMedium: TRIAL_BOOKING_LEAD_CONTEXT.utmMedium,
         utmCampaign: slug,
@@ -407,9 +419,11 @@ export default function CourseDetailPage() {
                 {language === "EN" ? course.name : (course.nameVi || course.name)}
               </h1>
               <div className="flex flex-wrap items-center gap-3">
+                {getAgeDisplay(course) && (
                 <p className="text-xl text-white/90">
                   {language === "EN" ? `Ages ${getAgeDisplay(course)}` : `${getAgeDisplay(course)} tuổi`}
                 </p>
+                )}
                 {course.price ? (
                   <span className="inline-flex items-center gap-1 bg-white/20 backdrop-blur-sm rounded-full px-4 py-1 text-lg font-semibold">
                     {formatPrice(course.price)}
@@ -448,29 +462,39 @@ export default function CourseDetailPage() {
                 </p>
               </div>
 
-              {/* Quick Info */}
+              {/* Quick Info — each tile only when the course record has the value */}
+              {(course.durationWeeks || course.sessionsPerWeek || course.maxClassSize || course.level) && (
               <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
+                {course.durationWeeks ? (
                 <div className="bg-gray-50 rounded-xl p-4 text-center">
                   <div className="text-3xl mb-2">📅</div>
-                  <div className="text-2xl font-bold text-gray-900">{course.durationWeeks || 12}</div>
+                  <div className="text-2xl font-bold text-gray-900">{course.durationWeeks}</div>
                   <div className="text-sm text-gray-500">{language === "EN" ? "Weeks" : "Tuần"}</div>
                 </div>
+                ) : null}
+                {course.sessionsPerWeek ? (
                 <div className="bg-gray-50 rounded-xl p-4 text-center">
                   <div className="text-3xl mb-2">⏰</div>
-                  <div className="text-2xl font-bold text-gray-900">{course.sessionsPerWeek || 2}</div>
+                  <div className="text-2xl font-bold text-gray-900">{course.sessionsPerWeek}</div>
                   <div className="text-sm text-gray-500">{language === "EN" ? "Sessions/week" : "Buổi/tuần"}</div>
                 </div>
+                ) : null}
+                {course.maxClassSize ? (
                 <div className="bg-gray-50 rounded-xl p-4 text-center">
                   <div className="text-3xl mb-2">👥</div>
-                  <div className="text-2xl font-bold text-gray-900">{course.maxClassSize || 12}</div>
+                  <div className="text-2xl font-bold text-gray-900">{course.maxClassSize}</div>
                   <div className="text-sm text-gray-500">{language === "EN" ? "Max students" : "Học viên tối đa"}</div>
                 </div>
+                ) : null}
+                {course.level ? (
                 <div className="bg-gray-50 rounded-xl p-4 text-center">
                   <div className="text-3xl mb-2">📊</div>
                   <div className="text-lg font-bold text-gray-900">{language === "EN" ? course.level : (course.levelVi || course.level)}</div>
                   <div className="text-sm text-gray-500">{language === "EN" ? "Level" : "Trình độ"}</div>
                 </div>
+                ) : null}
               </div>
+              )}
 
               {/* Curriculum */}
               {curriculum.length > 0 && (
@@ -628,7 +652,7 @@ export default function CourseDetailPage() {
             <div className="grid md:grid-cols-3 gap-6">
               {otherCourses.map((c) => {
                 const cColor = c.color || "blue";
-                const cAge = c.ageFrom && c.ageTo ? (c.ageTo >= 99 ? `${c.ageFrom}+` : `${c.ageFrom}-${c.ageTo}`) : "All ages";
+                const cAge = c.ageFrom && c.ageTo ? (c.ageTo >= 99 ? `${c.ageFrom}+` : `${c.ageFrom}-${c.ageTo}`) : "";
                 return (
                   <Link key={c.id} href={`/courses/${c.id}`} className="group">
                     <div className="bg-white rounded-2xl shadow-lg overflow-hidden hover:shadow-xl transition-all duration-300 hover:-translate-y-1">
@@ -637,7 +661,7 @@ export default function CourseDetailPage() {
                       </div>
                       <div className="p-5">
                         <h3 className="font-bold text-gray-900 mb-1">{language === "EN" ? c.name : (c.nameVi || c.name)}</h3>
-                        <p className="text-sm text-gray-500">{cAge} {language === "EN" ? "years old" : "tuổi"}</p>
+                        {cAge && <p className="text-sm text-gray-500">{cAge} {language === "EN" ? "years old" : "tuổi"}</p>}
                       </div>
                     </div>
                   </Link>

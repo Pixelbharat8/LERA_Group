@@ -36,18 +36,26 @@ public class BlogPostController {
         return ResponseEntity.ok(blogPostRepository.findAllByOrderByCreatedAtDesc());
     }
     
-    // Get published posts (public)
+    /**
+     * Published posts (public). Filtered by the same rule as the single-post routes
+     * ({@link #canReadPost}): without it, parent-/teacher-only posts were listed to anonymous
+     * visitors with their full content and then 404'd on click.
+     */
     @GetMapping("/published")
     @PreAuthorize("permitAll()")
     public ResponseEntity<List<BlogPost>> getPublishedPosts() {
-        return ResponseEntity.ok(blogPostRepository.findByStatusOrderByPublishedAtDesc("published"));
+        return ResponseEntity.ok(visibleOnly(blogPostRepository.findByStatusOrderByPublishedAtDesc("published")));
+    }
+
+    private List<BlogPost> visibleOnly(List<BlogPost> posts) {
+        return posts.stream().filter(this::canReadPost).toList();
     }
     
     // Get featured posts
     @GetMapping("/featured")
     @PreAuthorize("permitAll()")
     public ResponseEntity<List<BlogPost>> getFeaturedPosts() {
-        return ResponseEntity.ok(blogPostRepository.findByIsFeaturedTrueAndStatusOrderByPublishedAtDesc("published"));
+        return ResponseEntity.ok(visibleOnly(blogPostRepository.findByIsFeaturedTrueAndStatusOrderByPublishedAtDesc("published")));
     }
 
     /**
@@ -122,7 +130,7 @@ public class BlogPostController {
     @GetMapping("/category/{category}")
     @PreAuthorize("permitAll()")
     public ResponseEntity<List<BlogPost>> getPostsByCategory(@PathVariable String category) {
-        return ResponseEntity.ok(blogPostRepository.findByCategoryAndStatusOrderByPublishedAtDesc(category, "published"));
+        return ResponseEntity.ok(visibleOnly(blogPostRepository.findByCategoryAndStatusOrderByPublishedAtDesc(category, "published")));
     }
     
     // Get single post by ID

@@ -45,7 +45,8 @@ const defaultContent: AboutContent = {
   heroTitle: { EN: "About LERA Academy", VI: "Về LERA Academy" },
   heroDesc: { EN: "Empowering learners with English skills for global success", VI: "Trao quyền cho người học với kỹ năng tiếng Anh để thành công toàn cầu" },
   story: { EN: "Our Story", VI: "Câu chuyện của chúng tôi" },
-  storyDesc: { EN: "Founded in 2020, LERA Academy has been dedicated to providing high-quality English education combining modern AI technology with experienced native teachers.", VI: "Được thành lập năm 2020, LERA Academy đã cống hiến cho việc cung cấp giáo dục tiếng Anh chất lượng cao kết hợp công nghệ AI hiện đại với giáo viên bản ngữ giàu kinh nghiệm." },
+  // No founding year here: none was ever supplied by LERA. It shows only if the CMS story text states it.
+  storyDesc: { EN: "LERA Academy is dedicated to providing high-quality English education combining modern AI technology with experienced native teachers.", VI: "LERA Academy cống hiến cho việc cung cấp giáo dục tiếng Anh chất lượng cao kết hợp công nghệ AI hiện đại với giáo viên bản ngữ giàu kinh nghiệm." },
   mission: { EN: "Our Mission", VI: "Sứ mệnh của chúng tôi" },
   missionDesc: { EN: "To make English learning accessible, engaging, and effective for learners of all ages through innovative teaching methods.", VI: "Làm cho việc học tiếng Anh trở nên dễ tiếp cận, hấp dẫn và hiệu quả cho người học ở mọi lứa tuổi thông qua các phương pháp giảng dạy sáng tạo." },
   vision: { EN: "Our Vision", VI: "Tầm nhìn của chúng tôi" },

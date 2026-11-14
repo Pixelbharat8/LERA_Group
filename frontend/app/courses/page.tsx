@@ -31,9 +31,6 @@ interface Course {
   code?: string;
 }
 
-// English course codes that we support
-const ENGLISH_COURSE_CODES = ["STARTERS", "EXPLORERS", "PRIMARY", "TEENS", "IELTS_SAT", "BUSINESS", "CONVERSATION", "PHONICS"];
-
 // Map course codes to slug, image, colour, AND the age-group/age-range used for
 // filtering. The backend stores category="ENGLISH" (a subject, not an age group)
 // and leaves ageMin/ageMax null, so the code is the reliable signal for which
@@ -84,55 +81,45 @@ export default function CoursesPage() {
       try {
         // Fetch courses from backend
         const coursesData = await publicFetch("/api/courses/active");
-        if (Array.isArray(coursesData) && coursesData.length > 0) {
-          // Check if courses are English courses (category === 'ENGLISH') or have valid English course codes
-          const englishCourses = coursesData.filter((c: any) => 
-            c.category === 'ENGLISH' || 
-            ENGLISH_COURSE_CODES.includes(c.code) ||
-            c.name?.includes('LERA') ||
-            c.name?.includes('English') ||
-            c.name?.includes('IELTS')
-          );
-          
-          // If we have English courses from API, use them
-          if (englishCourses.length > 0) {
-            const transformedCourses = englishCourses
-              .filter((c: any) => c.isActive !== false)
-              .map((course: any) => {
-                const mapping = courseCodeMapping[course.code];
-                return {
-                  id: mapping?.slug || course.id || course.slug || `course-${Math.random()}`,
-                  code: course.code,
-                  name: course.name || course.title || course.nameEN,
-                  nameVi: course.nameVi || course.titleVI || course.name,
-                  description: course.description || course.descriptionEN,
-                  descriptionVi: course.descriptionVi || course.descriptionVI || course.description,
-                  ageMin: course.ageMin || course.ageFrom || course.minAge || mapping?.ageMin,
-                  ageMax: course.ageMax || course.ageTo || course.maxAge || mapping?.ageMax,
-                  ageRange: course.ageRange || mapping?.ageRange || (course.ageFrom && course.ageTo ? `${course.ageFrom}-${course.ageTo}` : "All ages"),
-                  imageUrl: mapping?.image || course.imageUrl || course.image || COURSE_IMAGES["default"],
-                  color: mapping?.color || course.color || categoryColors[course.category] || categoryColors.default,
-                  // Filter by AGE GROUP: prefer a real age-group from the API, else the
-                  // code mapping, else derive from age. (API category is a subject, e.g. ENGLISH.)
-                  category: ["kids", "teens", "adults"].includes(String(course.category).toLowerCase())
-                    ? String(course.category).toLowerCase()
-                    : (mapping?.category || determineCategory(course.ageMin || mapping?.ageMin, course.ageMax || mapping?.ageMax)),
-                  price: course.price || course.tuitionFee,
-                  duration: course.duration,
-                  sessionsPerWeek: course.sessionsPerWeek,
-                  order: course.displayOrder || course.order || course.sortOrder || 0
-                };
-              })
-              .sort((a: Course, b: Course) => (a.order || 0) - (b.order || 0));
-            
-            if (transformedCourses.length > 0) {
-              setCourses(transformedCourses);
-            }
-          } else {
-            // API returned non-English courses (sports), use fallback
-            console.log("API returned non-English courses, using fallback English courses");
-            setCourses(fallbackCourses);
-          }
+        if (Array.isArray(coursesData)) {
+          // Every ACTIVE course the API returns is shown — no category/code/name whitelist, so a
+          // newly created course appears. The record's own values win; the code mapping only
+          // fills what the record leaves empty. An empty list is shown as empty, not as the
+          // built-in programmes.
+          const transformedCourses = coursesData
+            .filter((c: any) => c.isActive !== false)
+            .map((course: any) => {
+              const mapping = courseCodeMapping[course.code];
+              const ageMin = course.ageMin ?? course.ageFrom ?? course.minAge ?? mapping?.ageMin;
+              const ageMax = course.ageMax ?? course.ageTo ?? course.maxAge ?? mapping?.ageMax;
+              const dbAgeRange = course.ageFrom != null && course.ageTo != null
+                ? (course.ageTo >= 99 ? `${course.ageFrom}+` : `${course.ageFrom}-${course.ageTo}`)
+                : undefined;
+              return {
+                id: mapping?.slug || (course.code ? String(course.code).toLowerCase() : course.id),
+                code: course.code,
+                name: course.name || course.title || course.nameEN,
+                nameVi: course.nameVi || course.titleVI || course.name,
+                description: course.description || course.descriptionEN,
+                descriptionVi: course.descriptionVi || course.descriptionVI || course.description,
+                ageMin,
+                ageMax,
+                ageRange: course.ageRange || dbAgeRange || mapping?.ageRange,
+                imageUrl: course.imageUrl || course.image || mapping?.image || COURSE_IMAGES["default"],
+                color: course.color || mapping?.color || categoryColors[course.category] || categoryColors.default,
+                // Filter by AGE GROUP: prefer a real age-group from the API, else derive it from
+                // the record's ages, else the code mapping. (API category is a subject, e.g. ENGLISH.)
+                category: ["kids", "teens", "adults"].includes(String(course.category).toLowerCase())
+                  ? String(course.category).toLowerCase()
+                  : (course.ageFrom != null ? determineCategory(course.ageFrom, course.ageTo) : (mapping?.category || determineCategory(ageMin, ageMax))),
+                price: course.price || course.tuitionFee,
+                duration: course.duration,
+                sessionsPerWeek: course.sessionsPerWeek,
+                order: course.displayOrder || course.order || course.sortOrder || 0
+              };
+            })
+            .sort((a: Course, b: Course) => (a.order || 0) - (b.order || 0));
+          setCourses(transformedCourses);
         }
       } catch (error) {
         console.log("Using fallback courses data");
@@ -180,7 +167,7 @@ export default function CoursesPage() {
     if (course.ageMin && course.ageMax) {
       return language === "EN" ? `Ages ${course.ageMin}-${course.ageMax}` : `${course.ageMin}-${course.ageMax} tuổi`;
     }
-    return language === "EN" ? "All ages" : "Mọi lứa tuổi";
+    return "";
   }
 
   const filteredCourses = filter === "all" ? courses : courses.filter(c => c.category === filter);
@@ -194,9 +181,11 @@ export default function CoursesPage() {
         <HeroAura />
         <div className="absolute inset-0 bg-cover bg-center opacity-10" style={{backgroundImage: `url('${HERO_IMAGES.courses}')`}}></div>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center relative z-10">
+          {courses.length > 0 && (
           <span className="inline-block px-4 py-2 bg-white/20 rounded-full text-sm font-medium mb-6 backdrop-blur-sm">
             {language === "EN" ? `📚 ${courses.length} Programs Available` : `📚 ${courses.length} Chương trình có sẵn`}
           </span>
+          )}
           <h1 className="text-5xl sm:text-6xl font-extrabold mb-6">
             {language === "EN" ? heroContent.title.EN : heroContent.title.VI}
           </h1>
@@ -257,7 +246,9 @@ export default function CoursesPage() {
           ) : filteredCourses.length === 0 ? (
             <div className="text-center py-12">
               <p className="text-gray-500 text-lg">
-                {language === "EN" ? "No courses found in this category" : "Không tìm thấy khóa học trong danh mục này"}
+                {courses.length === 0
+                  ? (language === "EN" ? "No programmes are published yet. Please contact us for details." : "Chưa có chương trình nào được đăng. Vui lòng liên hệ để biết thêm.")
+                  : (language === "EN" ? "No courses found in this category" : "Không tìm thấy khóa học trong danh mục này")}
               </p>
             </div>
           ) : (
@@ -272,9 +263,11 @@ export default function CoursesPage() {
                         className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
                       />
                       <div className={`absolute inset-0 ${course.color || 'bg-blue-500'} opacity-40`} />
+                      {getAgeDisplay(course) && (
                       <div className="absolute bottom-3 left-4 bg-white/90 backdrop-blur-sm text-gray-800 text-xs px-3 py-1 rounded-full font-semibold">
                         {getAgeDisplay(course)}
                       </div>
+                      )}
                       {course.price && (
                         <div className="absolute top-3 right-3 bg-yellow-400 text-gray-900 text-xs px-3 py-1 rounded-full font-bold">
                           {new Intl.NumberFormat("vi-VN").format(course.price)}₫

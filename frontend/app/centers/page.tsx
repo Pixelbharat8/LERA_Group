@@ -34,7 +34,6 @@ const fallbackCenters: Center[] = [
     phone: "0387.633.141",
     email: "info@leraacademy.edu.vn",
     imageUrl: CENTER_IMAGES["default"],
-    workingHours: "8:00 AM - 9:00 PM",
   },
 ];
 
@@ -52,7 +51,8 @@ export default function CentersPage() {
         const centersData = await publicFetch("/api/centers");
         if (Array.isArray(centersData) && centersData.length > 0) {
           const transformedCenters = centersData
-            .filter((c: any) => c.isActive !== false)
+            // Center has `status` (no isActive field) — only ACTIVE centres are public.
+            .filter((c: any) => String(c.status || "").toUpperCase() === "ACTIVE")
             .map((center: any) => ({
               id: center.id,
               name: center.name || center.nameEN,
@@ -72,9 +72,8 @@ export default function CentersPage() {
             }))
             .sort((a: Center, b: Center) => (a.order || 0) - (b.order || 0));
 
-          if (transformedCenters.length > 0) {
-            setCenters(transformedCenters);
-          }
+          // The API answered: show exactly its active centres, even if that is none.
+          setCenters(transformedCenters);
         }
       } catch (error) {
         console.log("Using fallback centers data");
@@ -136,6 +135,10 @@ export default function CentersPage() {
                 </div>
               ))}
             </div>
+          ) : centers.length === 0 ? (
+            <p className="text-center text-gray-500 py-12">
+              {language === "EN" ? "No centres are listed at the moment. Please contact us." : "Hiện chưa có cơ sở nào được đăng. Vui lòng liên hệ với chúng tôi."}
+            </p>
           ) : (
             <div className={`grid gap-8 ${centers.length === 1 ? 'max-w-2xl mx-auto' : centers.length === 2 ? 'md:grid-cols-2 max-w-4xl mx-auto' : 'md:grid-cols-2 lg:grid-cols-3'}`}>
               {centers.map((center) => (
