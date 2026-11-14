@@ -245,6 +245,22 @@ public class LeadController {
             if (leadDetails.getStudentName() != null) lead.setStudentName(leadDetails.getStudentName());
             if (leadDetails.getStudentAge() != null) lead.setStudentAge(leadDetails.getStudentAge());
             if (leadDetails.getStatus() != null) lead.setStatus(normaliseStatus(leadDetails.getStatus()));
+            // A status dropdown can mark a lead CONVERTED without going through /convert; stamp the
+            // date the first time so conversion reports are not missing these leads.
+            if ("CONVERTED".equals(lead.getStatus()) && lead.getConversionDate() == null) {
+                lead.setConversionDate(LocalDate.now());
+            }
+            if (leadDetails.getCenterId() != null && !leadDetails.getCenterId().equals(lead.getCenterId())) {
+                // Same rule as createLead: only org-wide roles may place a lead in another centre.
+                if (!ConnectSecurity.isOrgWide(authUser)) {
+                    throw new org.springframework.web.server.ResponseStatusException(
+                            org.springframework.http.HttpStatus.FORBIDDEN,
+                            "Only an org-wide role can move a lead to another centre");
+                }
+                lead.setCenterId(leadDetails.getCenterId());
+            }
+            if (leadDetails.getInterestedProgramId() != null) lead.setInterestedProgramId(leadDetails.getInterestedProgramId());
+            if (leadDetails.getPreferredSchedule() != null) lead.setPreferredSchedule(leadDetails.getPreferredSchedule());
             if (leadDetails.getUtmSource() != null) lead.setUtmSource(normaliseUtm(leadDetails.getUtmSource()));
             if (leadDetails.getUtmCampaign() != null) lead.setUtmCampaign(normaliseUtm(leadDetails.getUtmCampaign()));
             if (leadDetails.getAssignedTo() != null) lead.setAssignedTo(leadDetails.getAssignedTo());

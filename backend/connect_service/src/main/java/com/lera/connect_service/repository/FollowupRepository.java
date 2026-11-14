@@ -17,6 +17,15 @@ public interface FollowupRepository extends JpaRepository<Followup, UUID> {
      *  Bounded + oldest-first so a backlog drains steadily instead of firing all at once. */
     List<Followup> findTop100ByStatusAndScheduledAtLessThanEqualOrderByScheduledAtAsc(String status, LocalDateTime when);
 
+    /**
+     * Same, restricted to automated sequence steps. Sequence enrolment writes notes as
+     * "[Sequence name] step text"; a reminder a person typed has no such prefix and must never
+     * be picked up by auto-send. Filtered in the query so manual reminders cannot fill the
+     * 100-row window and starve real sequence steps.
+     */
+    List<Followup> findTop100ByStatusAndScheduledAtLessThanEqualAndNotesStartingWithOrderByScheduledAtAsc(
+            String status, LocalDateTime when, String notesPrefix);
+
     List<Followup> findByLeadId(UUID leadId);
     
     List<Followup> findByLeadIdOrderByCreatedAtDesc(UUID leadId);

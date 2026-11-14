@@ -22,7 +22,7 @@ import org.springframework.data.domain.Pageable;
 @RestController
 @RequestMapping("/api/lead-activities")
 @RequiredArgsConstructor
-@PreAuthorize("hasAnyRole('SUPER_ADMIN','CHAIRMAN','CEO','DIRECTOR','CENTER_MANAGER','STAFF')")
+@PreAuthorize("hasAnyRole('SUPER_ADMIN','CHAIRMAN','CEO','DIRECTOR','CENTER_MANAGER','CENTER_ADMIN','ACADEMIC_MANAGER','STAFF')")
 public class LeadActivityController {
 
     private final LeadActivityRepository leadActivityRepository;

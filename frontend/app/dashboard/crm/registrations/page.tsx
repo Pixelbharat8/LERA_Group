@@ -22,6 +22,7 @@ export default function RegistrationsPage() {
   const [courses, setCourses] = useState<{ id: string; name: string }[]>([]);
   const [saving, setSaving] = useState(false);
   const [formErr, setFormErr] = useState<string | null>(null);
+  const [actionErr, setActionErr] = useState<string | null>(null);
   const [form, setForm] = useState({ studentName: "", parentName: "", parentPhone: "", parentEmail: "", courseId: "", amount: "", notes: "" });
 
   useEffect(() => {
@@ -73,18 +74,19 @@ export default function RegistrationsPage() {
 
   const handleConfirm = async (id: string) => {
     if (!confirm("Confirm this registration?")) return;
+    setActionErr(null);
     try {
       await apiFetch(`/api/student-registrations/${id}/confirm`, { method: "PUT" });
       fetchRegistrations();
-    } catch (err) {
-      console.error("Error confirming registration:", err);
+    } catch (err: any) {
+      setActionErr(err?.message || "Could not confirm the registration.");
     }
   };
 
   const fetchRegistrations = async () => {
     try {
       const data = await apiFetch("/api/student-registrations");
-      const regsArray = Array.isArray(data) ? data : [];
+      const regsArray = Array.isArray(data) ? data : Array.isArray((data as any)?.content) ? (data as any).content : [];
       setRegistrations(regsArray.map((r: any) => ({
         id: r.id,
         studentName: r.studentName || r.student_name || "Unknown",
@@ -157,6 +159,8 @@ export default function RegistrationsPage() {
           </div>
         </div>
       </div>
+
+      {actionErr && <div className="p-3 rounded-lg bg-red-50 text-red-700 text-sm" role="alert">{actionErr}</div>}
 
       <div className="bg-white rounded-xl shadow-sm overflow-hidden">
         <table className="min-w-full divide-y divide-gray-200">

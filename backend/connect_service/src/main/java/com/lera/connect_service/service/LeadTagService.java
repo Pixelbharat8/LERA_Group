@@ -22,7 +22,7 @@ public class LeadTagService {
 
     private final LeadTagRepository leadTagRepository;
 
-    @Cacheable(value = "leadTags", key = "'page:' + #pageable.pageNumber")
+    @Cacheable(value = "leadTags", key = "'page:' + #pageable.pageNumber + ':' + #pageable.pageSize")
     public Page<LeadTag> getAll(Pageable pageable) {
         return leadTagRepository.findAll(pageable);
     }
@@ -45,6 +45,7 @@ public class LeadTagService {
         return leadTagRepository.findById(id).map(tag -> {
             if (details.getTagName() != null) tag.setTagName(details.getTagName());
             if (details.getColorCode() != null) tag.setColorCode(details.getColorCode());
+            if (details.getDescription() != null) tag.setDescription(details.getDescription());
             return leadTagRepository.save(tag);
         });
     }

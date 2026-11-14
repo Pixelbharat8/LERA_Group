@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { apiFetch } from "../../../../lib/api";
 import { useUserCenter, buildCenterFilterUrl } from "../../../hooks/useUserCenter";
+import { ConvertLeadStudentModal } from "../components/ConvertLeadStudentModal";
 
 interface TrialSession {
   id: string;
@@ -41,6 +42,9 @@ export default function TrialsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showBook, setShowBook] = useState(false);
+  const [convertTarget, setConvertTarget] = useState<TrialSession | null>(null);
+  // Set after a conversion that linked no student, so staff know the lead still needs one.
+  const [unlinkedLeadId, setUnlinkedLeadId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({ leadId: "", scheduledAt: "", durationMinutes: 45, location: "" });
 
@@ -133,9 +137,12 @@ export default function TrialsPage() {
     action(t.id, "attended", { placementLevel: level || null });
   }
 
-  function convert(t: TrialSession) {
-    if (!confirm("Convert this trial to an enrolled student? This marks the lead CONVERTED.")) return;
-    action(t.id, "convert");
+  // Converting asks which student the lead became. Nothing is invented: with no student picked
+  // the lead is still marked CONVERTED, and both this page and the lead say no student is linked.
+  async function convertWith(t: TrialSession, studentId: string | null) {
+    setUnlinkedLeadId(null);
+    await action(t.id, "convert", studentId ? { convertedStudentId: studentId } : {});
+    if (!studentId) setUnlinkedLeadId(t.leadId);
   }
 
   const fmt = (s: string) => {
@@ -170,6 +177,13 @@ export default function TrialsPage() {
 
       {error && (
         <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">{error}</div>
+      )}
+      {unlinkedLeadId && !error && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">
+          {leadLabel(unlinkedLeadId)} was marked converted with no student linked yet.{" "}
+          <Link href={`/dashboard/crm/leads/${unlinkedLeadId}`} className="underline font-medium">Open the lead</Link>{" "}
+          to link the student record.
+        </div>
       )}
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -229,7 +243,7 @@ export default function TrialsPage() {
                       </>
                     )}
                     {t.status === "ATTENDED" && (
-                      <button onClick={() => convert(t)} className="text-green-600 hover:text-green-800">Convert →</button>
+                      <button onClick={() => setConvertTarget(t)} className="text-green-600 hover:text-green-800">Convert →</button>
                     )}
                     {(t.status === "CONVERTED" || t.status === "NO_SHOW" || t.status === "CANCELLED") && (
                       <span className="text-gray-400">—</span>
@@ -305,6 +319,12 @@ export default function TrialsPage() {
           </div>
         </div>
       )}
+      <ConvertLeadStudentModal
+        open={convertTarget !== null}
+        onClose={() => setConvertTarget(null)}
+        centerId={convertTarget?.centerId}
+        onConfirm={(studentId) => { if (convertTarget) void convertWith(convertTarget, studentId); }}
+      />
     </div>
   );
 }

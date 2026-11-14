@@ -60,7 +60,7 @@ export default function CrmAutomationsPage() {
   const fetchAutomations = async () => {
     setError(null);
     try {
-      const data = await apiFetch("/api/crm-automations");
+      const data = await apiFetch("/api/crm-automations?size=1000");
       setAutomations(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error("Error fetching automations:", err);
@@ -89,9 +89,8 @@ export default function CrmAutomationsPage() {
       setEditingAutomation(null);
       setFormData({ automationName: "", description: "", triggerType: "LEAD_CREATED", actions: "SEND_EMAIL", isActive: true, triggerConditions: "" });
       fetchAutomations();
-    } catch (err) {
-      console.error("Error saving automation:", err);
-      setError("Failed to save automation.");
+    } catch (err: any) {
+      setError(err?.message || "Failed to save automation.");
     }
   };
 
@@ -103,9 +102,8 @@ export default function CrmAutomationsPage() {
         body: JSON.stringify({ ...automation, isActive: !automation.isActive }),
       });
       fetchAutomations();
-    } catch (err) {
-      console.error("Error toggling automation:", err);
-      setError("Failed to update automation status.");
+    } catch (err: any) {
+      setError(err?.message || "Failed to update automation status.");
     }
   };
 
@@ -128,9 +126,8 @@ export default function CrmAutomationsPage() {
     try {
       await apiFetch(`/api/crm-automations/${id}`, { method: "DELETE" });
       fetchAutomations();
-    } catch (err) {
-      console.error("Error deleting automation:", err);
-      setError("Failed to delete automation.");
+    } catch (err: any) {
+      setError(err?.message || "Failed to delete automation.");
     }
   };
 
@@ -158,7 +155,7 @@ export default function CrmAutomationsPage() {
             <span className="text-gray-900">Automations</span>
           </div>
           <h1 className="text-3xl font-bold text-gray-900">⚡ CRM Automations</h1>
-          <p className="text-gray-500">Automate your lead management workflows</p>
+          <p className="text-gray-500">Define rules for your lead management workflows</p>
         </div>
         <button
           onClick={() => { setEditingAutomation(null); setFormData({ automationName: "", description: "", triggerType: "LEAD_CREATED", actions: "SEND_EMAIL", isActive: true, triggerConditions: "" }); setShowModal(true); }}
@@ -168,6 +165,16 @@ export default function CrmAutomationsPage() {
         </button>
       </div>
 
+      {error && !showModal && (
+        <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm" role="alert">{error}</div>
+      )}
+
+      <div className="p-4 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-sm" role="note">
+        <strong>Rules are saved but not yet executed.</strong> Nothing on this page sends an email, assigns a
+        lead or changes a status on its own yet — a rule marked Enabled is only stored as enabled. Keep doing
+        these steps by hand until rule execution is switched on.
+      </div>
+
       {/* Stats */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="bg-white rounded-xl shadow-sm p-6">
@@ -175,7 +182,7 @@ export default function CrmAutomationsPage() {
             <div className="w-12 h-12 bg-blue-100 rounded-lg flex items-center justify-center text-2xl">⚡</div>
             <div>
               <p className="text-2xl font-bold">{automations.length}</p>
-              <p className="text-sm text-gray-500">Total Automations</p>
+              <p className="text-sm text-gray-500">Saved Rules</p>
             </div>
           </div>
         </div>
@@ -183,8 +190,8 @@ export default function CrmAutomationsPage() {
           <div className="flex items-center gap-4">
             <div className="w-12 h-12 bg-green-100 rounded-lg flex items-center justify-center text-2xl">✅</div>
             <div>
-              <p className="text-2xl font-bold text-green-600">{automations.filter(a => a.isActive).length}</p>
-              <p className="text-sm text-gray-500">Active</p>
+              <p className="text-2xl font-bold text-gray-700">{automations.filter(a => a.isActive).length}</p>
+              <p className="text-sm text-gray-500">Enabled (not running)</p>
             </div>
           </div>
         </div>
@@ -193,7 +200,7 @@ export default function CrmAutomationsPage() {
             <div className="w-12 h-12 bg-gray-100 rounded-lg flex items-center justify-center text-2xl">⏸️</div>
             <div>
               <p className="text-2xl font-bold text-gray-500">{automations.filter(a => !a.isActive).length}</p>
-              <p className="text-sm text-gray-500">Paused</p>
+              <p className="text-sm text-gray-500">Disabled</p>
             </div>
           </div>
         </div>
@@ -203,7 +210,7 @@ export default function CrmAutomationsPage() {
       <div className="bg-white rounded-xl shadow-sm">
         {automations.length === 0 ? (
           <div className="p-8 text-center text-gray-500">
-            No automations created yet. Create your first automation to streamline your workflow!
+            No rules saved yet.
           </div>
         ) : (
           <div className="divide-y">
@@ -214,14 +221,14 @@ export default function CrmAutomationsPage() {
                 <div key={automation.id} className="p-6 hover:bg-gray-50">
                   <div className="flex items-start justify-between">
                     <div className="flex items-start gap-4">
-                      <div className={`w-12 h-12 rounded-lg flex items-center justify-center text-2xl ${automation.isActive ? "bg-green-100" : "bg-gray-100"}`}>
+                      <div className="w-12 h-12 rounded-lg flex items-center justify-center text-2xl bg-gray-100">
                         ⚡
                       </div>
                       <div>
                         <div className="flex items-center gap-2">
                           <h3 className="font-semibold text-lg">{automation.automationName}</h3>
-                          <span className={`px-2 py-0.5 text-xs rounded-full ${automation.isActive ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"}`}>
-                            {automation.isActive ? "Active" : "Paused"}
+                          <span className={`px-2 py-0.5 text-xs rounded-full ${automation.isActive ? "bg-blue-100 text-blue-800" : "bg-gray-100 text-gray-800"}`}>
+                            {automation.isActive ? "Enabled · not running" : "Disabled"}
                           </span>
                         </div>
                         <p className="text-gray-500 text-sm mt-1">{automation.description}</p>
@@ -241,7 +248,7 @@ export default function CrmAutomationsPage() {
                         onClick={() => handleToggleActive(automation)}
                         className={`px-3 py-1 rounded-lg text-sm ${automation.isActive ? "bg-yellow-100 text-yellow-800 hover:bg-yellow-200" : "bg-green-100 text-green-800 hover:bg-green-200"}`}
                       >
-                        {automation.isActive ? "Pause" : "Activate"}
+                        {automation.isActive ? "Disable" : "Enable"}
                       </button>
                       <button
                         onClick={() => handleEdit(automation)}
@@ -325,9 +332,10 @@ export default function CrmAutomationsPage() {
                   onChange={(e) => setFormData({ ...formData, isActive: e.target.checked })}
                   className="w-4 h-4"
                 />
-                <label htmlFor="isActive" className="text-sm">Activate immediately</label>
+                <label htmlFor="isActive" className="text-sm">Enabled (saved only — rules are not executed yet)</label>
               </div>
             </div>
+            {error && <div className="mt-4 p-2 rounded-lg bg-red-50 text-red-700 text-sm" role="alert">{error}</div>}
             <div className="flex justify-end gap-2 mt-6">
               <button
                 onClick={() => { setShowModal(false); setEditingAutomation(null); }}

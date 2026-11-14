@@ -33,6 +33,7 @@ export default function FollowupsPage() {
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({ leadId: "", actionType: "PHONE", date: "", time: "", notes: "" });
   const [formErr, setFormErr] = useState<string | null>(null);
+  const [actionErr, setActionErr] = useState<string | null>(null);
 
   useEffect(() => {
     if (!userLoading) {
@@ -65,7 +66,9 @@ export default function FollowupsPage() {
           actionType: form.actionType,
           nextFollowupDate: form.date,
           scheduledAt,
-          notes: form.notes || null,
+          // The auto-send scheduler treats notes starting with "[Tag]" as an automated sequence
+          // step. A hand-written reminder must never look like one, so break the prefix.
+          notes: form.notes ? (form.notes.trimStart().startsWith("[") ? ` ${form.notes.trimStart()}` : form.notes) : null,
           status: "PENDING",
         }),
       });
@@ -82,7 +85,7 @@ export default function FollowupsPage() {
   const fetchFollowups = async () => {
     try {
       const url = buildCenterFilterUrl(
-        "/api/followups",
+        "/api/followups?size=1000",
         shouldFilterByCenter ? userCenterId : null
       );
       const data = await apiFetch(url);
@@ -121,16 +124,17 @@ export default function FollowupsPage() {
 
   const handleComplete = async (id: string) => {
     if (!confirm("Mark this follow-up as completed?")) return;
+    setActionErr(null);
     try {
       await apiFetch(`/api/followups/${id}`, {
         method: "PUT",
-        // status DONE marks it complete (the main CRM dashboard counts pending via status);
-        // outcome records how it went.
-        body: JSON.stringify({ status: "DONE", outcome: "CONVERTED" }),
+        // Only the status: this button does not ask how the follow-up went, so it must not
+        // record an outcome (it used to stamp every completion as CONVERTED).
+        body: JSON.stringify({ status: "DONE" }),
       });
       await fetchFollowups();
-    } catch (err) {
-      console.error("Error completing followup:", err);
+    } catch (err: any) {
+      setActionErr(err?.message || "Could not complete the follow-up.");
     }
   };
 
@@ -202,6 +206,8 @@ export default function FollowupsPage() {
         </div>
       </div>
 
+      {actionErr && <div className="p-3 rounded-lg bg-red-50 text-red-700 text-sm" role="alert">{actionErr}</div>}
+
       <div className="bg-white rounded-xl shadow-sm overflow-hidden">
         <table className="min-w-full divide-y divide-gray-200">
           <thead className="bg-gray-50">
@@ -232,7 +238,9 @@ export default function FollowupsPage() {
                 </td>
                 <td className="px-6 py-4 text-gray-500 max-w-xs truncate">{followup.notes}</td>
                 <td className="px-6 py-4 whitespace-nowrap">
-                  <button onClick={() => handleComplete(followup.id)} className="text-green-600 hover:text-green-800">Complete</button>
+                  {(followup.status === "Pending" || followup.status === "Overdue") && (
+                    <button onClick={() => handleComplete(followup.id)} className="text-green-600 hover:text-green-800">Complete</button>
+                  )}
                 </td>
               </tr>
             ))}

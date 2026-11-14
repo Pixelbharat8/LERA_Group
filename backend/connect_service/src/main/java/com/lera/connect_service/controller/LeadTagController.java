@@ -20,7 +20,7 @@ import org.springframework.data.domain.Pageable;
 @RestController
 @RequestMapping("/api/lead-tags")
 @RequiredArgsConstructor
-@PreAuthorize("hasAnyRole('SUPER_ADMIN','CHAIRMAN','CEO','DIRECTOR','CENTER_MANAGER','STAFF')")
+@PreAuthorize("hasAnyRole('SUPER_ADMIN','CHAIRMAN','CEO','DIRECTOR','CENTER_MANAGER','CENTER_ADMIN','ACADEMIC_MANAGER','STAFF')")
 public class LeadTagController {
 
     private final LeadTagService leadTagService;

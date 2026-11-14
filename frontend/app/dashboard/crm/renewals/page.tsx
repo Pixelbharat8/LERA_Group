@@ -54,7 +54,7 @@ export default function RenewalsPage() {
       const [renewalsData, studentsData, statsData] = await Promise.all([
         apiFetch(renewalsUrl).catch(() => []),
         apiFetch("/api/students").catch(() => []),
-        apiFetch("/api/renewals/stats").catch(() => null),
+        apiFetch(buildCenterFilterUrl("/api/renewals/stats", shouldFilterByCenter ? userCenterId : null)).catch(() => null),
       ]);
       setRenewals(Array.isArray(renewalsData) ? renewalsData : []);
       setStudents(Array.isArray(studentsData) ? studentsData : []);
@@ -138,11 +138,11 @@ export default function RenewalsPage() {
 
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
         {[
-          { label: "Pending", value: stats?.pending ?? 0, icon: "⏳", bg: "bg-yellow-100" },
-          { label: "Contacted", value: stats?.contacted ?? 0, icon: "📞", bg: "bg-blue-100" },
-          { label: "Renewed", value: stats?.renewed ?? 0, icon: "✅", bg: "bg-green-100" },
-          { label: "Churned", value: stats?.churned ?? 0, icon: "❌", bg: "bg-red-100" },
-          { label: "Renewal rate", value: `${stats?.renewalRate ?? 0}%`, icon: "📈", bg: "bg-indigo-100" },
+          { label: "Pending", value: stats?.pending ?? "—", icon: "⏳", bg: "bg-yellow-100" },
+          { label: "Contacted", value: stats?.contacted ?? "—", icon: "📞", bg: "bg-blue-100" },
+          { label: "Renewed", value: stats?.renewed ?? "—", icon: "✅", bg: "bg-green-100" },
+          { label: "Churned", value: stats?.churned ?? "—", icon: "❌", bg: "bg-red-100" },
+          { label: "Renewal rate", value: stats ? `${stats.renewalRate ?? 0}%` : "—", icon: "📈", bg: "bg-indigo-100" },
         ].map((s) => (
           <div key={s.label} className="bg-white rounded-xl shadow-sm p-5">
             <div className="flex items-center gap-3">

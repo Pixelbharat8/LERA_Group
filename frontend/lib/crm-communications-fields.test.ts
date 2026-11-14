@@ -33,8 +33,10 @@ describe("the email log's column names are the contract", () => {
   });
 
   it("the page writes those names, so the row is not saved empty", () => {
-    const send = page.slice(page.indexOf("handleSendEmail"), page.indexOf("handleSendEmail") + 900);
-    expect(send).toMatch(/emailStatus: "SENT"/);
+    const send = page.slice(page.indexOf("handleLogEmail"), page.indexOf("handleLogEmail") + 1600);
+    // This form records an email staff sent themselves; nothing is delivered by the system,
+    // so the row is stored as LOGGED, not SENT.
+    expect(send).toMatch(/emailStatus: "LOGGED"/);
     expect(page).toMatch(/emailForm\.emailTo/);
     expect(page).toMatch(/emailForm\.emailSubject/);
     expect(page).not.toMatch(/emailForm\.(toEmail|subject|body)\b/);
@@ -47,8 +49,8 @@ describe("the email log's column names are the contract", () => {
   });
 
   it("a failed send says so instead of looking dead", () => {
-    const send = page.slice(page.indexOf("handleSendEmail"), page.indexOf("handleSendEmail") + 900);
-    expect(send).toMatch(/toast\(.*(Could not|error)/i);
+    const send = page.slice(page.indexOf("handleLogEmail"), page.indexOf("handleLogEmail") + 1600);
+    expect(send).toMatch(/setEmailErr\(.*Could not/i);
   });
 });
 
@@ -91,7 +93,7 @@ describe("the interested programme on a lead", () => {
   it("is stored as an id, and the public site really does set it", () => {
     expect(leadEntity).toMatch(/private UUID interestedProgramId;/);
     expect(leadEntity).not.toMatch(/private String interestedCourse;/);
-    expect(publicController).toMatch(/\.interestedProgramId\(req\.getInterestedProgramId\(\)\)/);
+    expect(publicController).toMatch(/\.interestedProgramId\(knownProgramId\(req\.getInterestedProgramId\(\)\)\)/);
   });
 
   it("is resolved to a name for the column that displays it", () => {

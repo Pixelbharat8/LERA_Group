@@ -46,6 +46,8 @@ export default function LeadsPage() {
   // AI conversion-likelihood per lead (id -> score), from a single batch heuristic call.
   const [aiScores, setAiScores] = useState<Record<string, any>>({});
   const [showAddModal, setShowAddModal] = useState(false);
+  const [addErr, setAddErr] = useState<string | null>(null);
+  const [statusErr, setStatusErr] = useState<string | null>(null);
   const [showViewModal, setShowViewModal] = useState(false);
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
   const [converting, setConverting] = useState<string | null>(null);
@@ -153,6 +155,7 @@ export default function LeadsPage() {
   };
 
   const handleAddLead = async () => {
+    setAddErr(null);
     try {
       const leadData = {
         parentName: newLead.fullName,
@@ -172,8 +175,8 @@ export default function LeadsPage() {
       await fetchData();
       setShowAddModal(false);
       setNewLead({ fullName: "", phone: "", email: "", source: "Website", interestedCourse: "", studentAge: 0, centerId: "", preferredSchedule: "" });
-    } catch (err) {
-      console.error("Error adding lead:", err);
+    } catch (err: any) {
+      setAddErr(err?.message || "Could not add the lead.");
     }
   };
 
@@ -202,8 +205,7 @@ export default function LeadsPage() {
       });
       await fetchData();
     } catch (err) {
-      console.error("Error converting lead:", err);
-      alert("Error converting lead");
+      setStatusErr((err as any)?.message || "Could not convert the lead.");
     } finally {
       setConverting(null);
     }
@@ -215,6 +217,7 @@ export default function LeadsPage() {
   };
 
   const updateLeadStatus = async (id: string, newStatus: string) => {
+    setStatusErr(null);
     try {
       await apiFetch(`/api/leads/${id}`, {
         method: "PUT",
@@ -222,27 +225,32 @@ export default function LeadsPage() {
       });
       await fetchData();
       setShowViewModal(false);
-    } catch (err) {
-      console.error("Error updating lead:", err);
+    } catch (err: any) {
+      setShowViewModal(false);
+      setStatusErr(err?.message || "Could not update the lead status.");
     }
   };
 
   const handleToggleStatus = async (lead: Lead) => {
     const statusOrder = ["NEW", "CONTACTED", "QUALIFIED", "TRIAL_BOOKED", "TRIAL_ATTENDED", "CONVERTED", "LOST"];
     const currentIndex = statusOrder.indexOf(lead.status?.toUpperCase() || "NEW");
+    // NO_SHOW (or any status outside the linear order) has no obvious "next" — indexOf gave -1,
+    // which silently reset the lead to NEW. Let the user pick from the full list instead.
+    if (currentIndex === -1) { handleViewLead(lead); return; }
     const nextIndex = (currentIndex + 1) % statusOrder.length;
     const newStatus = statusOrder[nextIndex];
     
     if (!confirm(`Move lead "${lead.fullName}" from ${lead.status} to ${newStatus}?`)) return;
     
+    setStatusErr(null);
     try {
       await apiFetch(`/api/leads/${lead.id}`, {
         method: "PUT",
         body: JSON.stringify({ status: newStatus })
       });
       await fetchData();
-    } catch (err) {
-      console.error("Error updating lead status:", err);
+    } catch (err: any) {
+      setStatusErr(err?.message || "Could not update the lead status.");
     }
   };
 
@@ -286,6 +294,9 @@ export default function LeadsPage() {
 
   return (
     <div className="space-y-6">
+      {statusErr && (
+        <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm" role="alert">{statusErr}</div>
+      )}
       {convertBanner && (
         <ConvertLeadResultBanner
           message={convertBanner.message}
@@ -324,7 +335,7 @@ export default function LeadsPage() {
             ]}
           />
           <button
-            onClick={() => setShowAddModal(true)}
+            onClick={() => { setAddErr(null); setShowAddModal(true); }}
             className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors"
           >
             ➕ Add Lead
@@ -426,6 +437,7 @@ export default function LeadsPage() {
                 onChange={(e) => setNewLead({ ...newLead, preferredSchedule: e.target.value })}
                 className="w-full px-4 py-2 border rounded-lg"
               />
+              {addErr && <div className="p-2 rounded-lg bg-red-50 text-red-700 text-sm" role="alert">{addErr}</div>}
               <div className="flex gap-4">
                 <button
                   onClick={() => setShowAddModal(false)}

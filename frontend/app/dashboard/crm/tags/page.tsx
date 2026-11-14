@@ -34,6 +34,7 @@ export default function LeadTagsPage() {
   const [showModal, setShowModal] = useState(false);
   const [editingTag, setEditingTag] = useState<LeadTag | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [formData, setFormData] = useState({ tagName: "", colorCode: "#3B82F6", description: "" });
 
   useEffect(() => {
@@ -42,7 +43,7 @@ export default function LeadTagsPage() {
 
   const fetchTags = async () => {
     try {
-      const data = await apiFetch("/api/lead-tags");
+      const data = await apiFetch("/api/lead-tags?size=1000");
       setTags(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error("Error fetching tags:", err);
@@ -83,11 +84,12 @@ export default function LeadTagsPage() {
 
   const handleDelete = async (id: string) => {
     if (!confirm("Delete this tag?")) return;
+    setDeleteError(null);
     try {
       await apiFetch(`/api/lead-tags/${id}`, { method: "DELETE" });
       fetchTags();
-    } catch (err) {
-      console.error("Error deleting tag:", err);
+    } catch (err: any) {
+      setDeleteError(err?.message || "The tag could not be deleted.");
     }
   };
 
@@ -121,6 +123,10 @@ export default function LeadTagsPage() {
           + Create Tag
         </button>
       </div>
+
+      {deleteError && (
+        <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm" role="alert">{deleteError}</div>
+      )}
 
       {/* Tags Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">

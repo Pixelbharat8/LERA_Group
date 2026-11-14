@@ -11,11 +11,23 @@ interface CRMStats {
   newLeads: number;
   convertedLeads: number;
   pendingFollowups: number;
-  registrations: number;
+  registrations: number | null; // null = the registrations call failed
   conversionRate: number;
   hotLeads: number;
   needsContact: number;
 }
+
+// The lead statuses the backend actually stores (LeadController.LEAD_STATUSES).
+const PIPELINE_STAGES: { key: string; label: string; color: string }[] = [
+  { key: "NEW", label: "New", color: "bg-blue-100" },
+  { key: "CONTACTED", label: "Contacted", color: "bg-yellow-100" },
+  { key: "QUALIFIED", label: "Qualified", color: "bg-purple-100" },
+  { key: "TRIAL_BOOKED", label: "Trial booked", color: "bg-indigo-100" },
+  { key: "TRIAL_ATTENDED", label: "Trial attended", color: "bg-teal-100" },
+  { key: "NO_SHOW", label: "No-show", color: "bg-orange-100" },
+  { key: "CONVERTED", label: "Converted", color: "bg-green-100" },
+  { key: "LOST", label: "Lost", color: "bg-red-100" },
+];
 
 export default function CRMDashboard() {
   const { centerId: userCenterId, shouldFilterByCenter, loading: userLoading } = useUserCenter();
@@ -46,11 +58,14 @@ export default function CRMDashboard() {
       // Use apiFetch (adds the JWT auth header + returns parsed JSON). Raw fetch() here
       // silently 401'd, so every stat showed 0. Endpoint is /api/followups (not /api/follow-ups).
       const needsUrl = buildCenterFilterUrl("/api/leads/needs-contact?slaMinutes=60", shouldFilterByCenter ? userCenterId : null);
-      const [leads, followups, needsContact] = await Promise.all([
+      const followupsUrl = buildCenterFilterUrl("/api/followups?size=1000", shouldFilterByCenter ? userCenterId : null);
+      const [leads, followups, needsContact, regs] = await Promise.all([
         apiFetch(leadsUrl).catch(() => []),
-        apiFetch("/api/followups").catch(() => []),
+        apiFetch(followupsUrl).catch(() => []),
         apiFetch(needsUrl).catch(() => []),
+        apiFetch("/api/student-registrations").catch(() => null),
       ]);
+      const regsArray = Array.isArray(regs) ? regs : Array.isArray((regs as any)?.content) ? (regs as any).content : null;
 
       const leadsArray = Array.isArray(leads) ? leads : [];
       const convertedCount = leadsArray.filter((l: any) => l.status === "CONVERTED").length;
@@ -61,7 +76,7 @@ export default function CRMDashboard() {
         newLeads: leadsArray.filter((l: any) => l.status === "NEW").length,
         convertedLeads: convertedCount,
         pendingFollowups: Array.isArray(followups) ? followups.filter((f: any) => f.status === "PENDING").length : 0,
-        registrations: convertedCount,
+        registrations: regsArray ? regsArray.length : null,
         conversionRate: leadsArray.length > 0 ? Math.round((convertedCount / leadsArray.length) * 100) : 0,
         hotLeads: hotCount,
         needsContact: Array.isArray(needsContact) ? needsContact.length : 0,
@@ -71,7 +86,7 @@ export default function CRMDashboard() {
 
       // Pipeline stage counts over ALL leads (not just the 5 most recent).
       const pipelineCounts: Record<string, number> = {};
-      ["NEW", "CONTACTED", "QUALIFIED", "NEGOTIATION", "CONVERTED"].forEach((stage) => {
+      PIPELINE_STAGES.forEach(({ key: stage }) => {
         pipelineCounts[stage] = leadsArray.filter((l: any) => l.status === stage).length;
       });
       setPipeline(pipelineCounts);
@@ -133,7 +148,7 @@ export default function CRMDashboard() {
         </div>
         <div className="bg-white p-4 rounded-lg shadow border-l-4 border-pink-500">
           <h3 className="text-gray-500 text-xs uppercase">{t("registrations")}</h3>
-          <p className="text-2xl font-bold">{stats.registrations}</p>
+          <p className="text-2xl font-bold">{stats.registrations ?? "—"}</p>
         </div>
         <div className="bg-white p-4 rounded-lg shadow border-l-4 border-teal-500">
           <h3 className="text-gray-500 text-xs uppercase">{t("conversionRate")}</h3>
@@ -193,7 +208,7 @@ export default function CRMDashboard() {
             >
               <span className="text-2xl">✅</span>
               <p className="font-medium mt-2">Registrations</p>
-              <p className="text-sm text-gray-500">{stats.registrations} completed</p>
+              <p className="text-sm text-gray-500">{stats.registrations ?? "—"} total</p>
             </Link>
             <Link
               href="/dashboard/superadmin/reports"
@@ -248,12 +263,11 @@ export default function CRMDashboard() {
       <div className="mt-6 bg-white rounded-lg shadow p-6">
         <h2 className="text-xl font-bold mb-4">📈 Lead Pipeline</h2>
         <div className="flex gap-4 overflow-x-auto pb-4">
-          {["NEW", "CONTACTED", "QUALIFIED", "NEGOTIATION", "CONVERTED"].map((stage, index) => {
+          {PIPELINE_STAGES.map(({ key: stage, label, color }) => {
             const count = pipeline[stage] || 0;
-            const colors = ["bg-blue-100", "bg-yellow-100", "bg-purple-100", "bg-orange-100", "bg-green-100"];
             return (
-              <div key={stage} className={`flex-shrink-0 w-48 p-4 ${colors[index]} rounded-lg`}>
-                <h3 className="font-bold text-sm mb-2">{stage}</h3>
+              <div key={stage} className={`flex-shrink-0 w-40 p-4 ${color} rounded-lg`}>
+                <h3 className="font-bold text-sm mb-2">{label}</h3>
                 <p className="text-3xl font-bold">{count}</p>
                 <p className="text-xs text-gray-600 mt-1">leads</p>
               </div>

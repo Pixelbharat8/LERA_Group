@@ -168,12 +168,28 @@ public class RenewalController {
     }
 
     @GetMapping("/stats")
-    public ResponseEntity<Map<String, Object>> stats() {
-        long pending = renewalRepository.countByStatus("PENDING");
-        long contacted = renewalRepository.countByStatus("CONTACTED");
-        long renewed = renewalRepository.countByStatus("RENEWED");
-        long declined = renewalRepository.countByStatus("DECLINED");
-        long churned = renewalRepository.countByStatus("CHURNED");
+    public ResponseEntity<Map<String, Object>> stats(@RequestParam(required = false) UUID centerId) {
+        // Same scoping as list(): a centre-bound caller only counts their own centre, otherwise the
+        // tiles disagree with the table underneath them.
+        UUID eff = authz.effectiveListCenterId(centerId);
+        long pending, contacted, renewed, declined, churned;
+        if (eff != null) {
+            Map<String, Long> byStatus = renewalRepository.findByCenterIdOrderByEndDateAsc(eff).stream()
+                    .filter(r -> r.getStatus() != null)
+                    .collect(java.util.stream.Collectors.groupingBy(Renewal::getStatus,
+                            java.util.stream.Collectors.counting()));
+            pending = byStatus.getOrDefault("PENDING", 0L);
+            contacted = byStatus.getOrDefault("CONTACTED", 0L);
+            renewed = byStatus.getOrDefault("RENEWED", 0L);
+            declined = byStatus.getOrDefault("DECLINED", 0L);
+            churned = byStatus.getOrDefault("CHURNED", 0L);
+        } else {
+            pending = renewalRepository.countByStatus("PENDING");
+            contacted = renewalRepository.countByStatus("CONTACTED");
+            renewed = renewalRepository.countByStatus("RENEWED");
+            declined = renewalRepository.countByStatus("DECLINED");
+            churned = renewalRepository.countByStatus("CHURNED");
+        }
         long closed = renewed + declined + churned;
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("pending", pending);

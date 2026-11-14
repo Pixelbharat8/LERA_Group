@@ -29,6 +29,7 @@ interface Lead {
   notes?: string;
   createdAt?: string;
   preferredSchedule?: string;
+  interestedProgramId?: string;
   /** UUID of the Academy student this lead was converted to (set by backend on convert). */
   convertedStudentId?: string;
 }
@@ -62,10 +63,16 @@ interface Followup {
   leadId: string;
   actionType: string;
   nextFollowupDate?: string;
+  scheduledAt?: string;
   notes?: string;
   outcome?: string;
   status?: string;
 }
+
+// The lead statuses the backend accepts (LeadController.LEAD_STATUSES).
+const LEAD_STATUSES = ["NEW", "CONTACTED", "QUALIFIED", "TRIAL_BOOKED", "TRIAL_ATTENDED", "NO_SHOW", "CONVERTED", "LOST"];
+
+const asList = (data: any): any[] => (Array.isArray(data) ? data : Array.isArray(data?.content) ? data.content : []);
 
 interface Center {
   id: string;
@@ -105,6 +112,16 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
   const [newNote, setNewNote] = useState("");
   const [newActivity, setNewActivity] = useState({ activityType: "CALL", description: "", outcome: "" });
   const [newFollowup, setNewFollowup] = useState({ actionType: "CALL", nextFollowupDate: "", notes: "" });
+  const [programs, setPrograms] = useState<{ id: string; name: string }[]>([]);
+  const [editForm, setEditForm] = useState({
+    parentName: "", parentPhone: "", parentEmail: "", status: "NEW",
+    centerId: "", interestedProgramId: "", preferredSchedule: "", notes: "",
+  });
+  const [saving, setSaving] = useState(false);
+  // A failed save (e.g. 403 for a role the API rejects) is shown, never swallowed.
+  const [actionErr, setActionErr] = useState<string | null>(null);
+  // Sections that failed to load, so an empty list is not mistaken for "nothing recorded".
+  const [loadErrs, setLoadErrs] = useState<string[]>([]);
 
   useEffect(() => {
     fetchAllData();
@@ -132,22 +149,30 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
   const fetchAllData = async () => {
     setLoading(true);
     try {
-      const [leadData, notesData, activitiesData, followupsData, tagsData, centersData] = await Promise.all([
+      const failed: string[] = [];
+      const section = (label: string) => (e: any) => {
+        failed.push(`${label}: ${e?.message || "could not be loaded"}`);
+        return [];
+      };
+      const [leadData, notesData, activitiesData, followupsData, tagsData, centersData, programsData] = await Promise.all([
         apiFetch(`/api/leads/${id}`).catch(() => null),
-        apiFetch(`/api/lead-notes/lead/${id}`).catch(() => []),
-        apiFetch(`/api/lead-activities/lead/${id}`).catch(() => []),
-        apiFetch(`/api/followups/lead/${id}`).catch(() => []),
-        apiFetch("/api/lead-tags").catch(() => []),
+        apiFetch(`/api/lead-notes/lead/${id}`).catch(section("Notes")),
+        apiFetch(`/api/lead-activities/lead/${id}`).catch(section("Activities")),
+        apiFetch(`/api/followups/lead/${id}`).catch(section("Follow-ups")),
+        apiFetch("/api/lead-tags?size=1000").catch(() => []),
         apiFetch("/api/centers").catch(() => []),
+        apiFetch("/api/programs").catch(() => []),
       ]);
 
       setLead(leadData);
       if (leadData) scoreLead(leadData);
-      setNotes(Array.isArray(notesData) ? notesData : []);
-      setActivities(Array.isArray(activitiesData) ? activitiesData : []);
-      setFollowups(Array.isArray(followupsData) ? followupsData : []);
-      setTags(Array.isArray(tagsData) ? tagsData : []);
-      setCenters(Array.isArray(centersData) ? centersData : []);
+      setNotes(asList(notesData));
+      setActivities(asList(activitiesData));
+      setFollowups(asList(followupsData));
+      setTags(asList(tagsData));
+      setCenters(asList(centersData));
+      setPrograms(asList(programsData).map((p: any) => ({ id: p.id, name: p.name || p.programName || "Program" })));
+      setLoadErrs(leadData ? failed : []);
     } catch (err) {
       console.error("Error fetching lead data:", err);
     } finally {
@@ -157,6 +182,7 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
 
   const handleAddNote = async () => {
     if (!newNote.trim()) return;
+    setActionErr(null);
     try {
       await apiFetch("/api/lead-notes", {
         method: "POST",
@@ -165,12 +191,13 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
       setNewNote("");
       setShowNoteModal(false);
       fetchAllData();
-    } catch (err) {
-      console.error("Error adding note:", err);
+    } catch (err: any) {
+      setActionErr(err?.message || "Could not save the note.");
     }
   };
 
   const handleAddActivity = async () => {
+    setActionErr(null);
     try {
       await apiFetch("/api/lead-activities", {
         method: "POST",
@@ -179,34 +206,97 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
       setNewActivity({ activityType: "CALL", description: "", outcome: "" });
       setShowActivityModal(false);
       fetchAllData();
-    } catch (err) {
-      console.error("Error adding activity:", err);
+    } catch (err: any) {
+      setActionErr(err?.message || "Could not log the activity.");
     }
   };
 
   const handleAddFollowup = async () => {
+    setActionErr(null);
+    if (!newFollowup.nextFollowupDate) { setActionErr("Pick a date and time."); return; }
     try {
+      // The picker gives "YYYY-MM-DDTHH:mm". nextFollowupDate is a date-only column, so the time
+      // must go in scheduledAt or it is stored as 09:00 whatever was picked.
+      const when = newFollowup.nextFollowupDate;
+      const text = newFollowup.notes.trimStart();
       await apiFetch("/api/followups", {
         method: "POST",
-        body: JSON.stringify({ leadId: id, ...newFollowup }),
+        body: JSON.stringify({
+          leadId: id,
+          actionType: newFollowup.actionType,
+          nextFollowupDate: when.slice(0, 10),
+          scheduledAt: when.length === 16 ? `${when}:00` : when,
+          // Notes starting with "[Tag]" mark an automated sequence step for the auto-send
+          // scheduler; a hand-written reminder must never look like one.
+          notes: text.startsWith("[") ? ` ${text}` : newFollowup.notes,
+          status: "PENDING",
+        }),
       });
       setNewFollowup({ actionType: "CALL", nextFollowupDate: "", notes: "" });
       setShowFollowupModal(false);
       fetchAllData();
-    } catch (err) {
-      console.error("Error adding followup:", err);
+    } catch (err: any) {
+      setActionErr(err?.message || "Could not schedule the follow-up.");
     }
   };
 
   const handleUpdateStatus = async (newStatus: string) => {
+    setActionErr(null);
     try {
       await apiFetch(`/api/leads/${id}`, {
         method: "PUT",
         body: JSON.stringify({ status: newStatus }),
       });
       fetchAllData();
-    } catch (err) {
-      console.error("Error updating status:", err);
+    } catch (err: any) {
+      setActionErr(err?.message || "Could not update the status.");
+    }
+  };
+
+  const openEditModal = () => {
+    if (!lead) return;
+    setEditForm({
+      parentName: lead.parentName || lead.fullName || "",
+      parentPhone: lead.parentPhone || lead.phone || "",
+      parentEmail: lead.parentEmail || lead.email || "",
+      status: (lead.status || "NEW").toUpperCase(),
+      centerId: lead.centerId || "",
+      interestedProgramId: lead.interestedProgramId || "",
+      preferredSchedule: lead.preferredSchedule || "",
+      notes: lead.notes || "",
+    });
+    setActionErr(null);
+    setShowEditModal(true);
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editForm.parentName.trim() || !editForm.parentPhone.trim()) {
+      setActionErr("Name and phone are required.");
+      return;
+    }
+    setSaving(true);
+    setActionErr(null);
+    try {
+      await apiFetch(`/api/leads/${id}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          parentName: editForm.parentName.trim(),
+          parentPhone: editForm.parentPhone.trim(),
+          parentEmail: editForm.parentEmail.trim(),
+          status: editForm.status,
+          // The API leaves a field untouched when it is null, so an unset select changes nothing.
+          centerId: editForm.centerId || null,
+          interestedProgramId: editForm.interestedProgramId || null,
+          preferredSchedule: editForm.preferredSchedule,
+          notes: editForm.notes,
+        }),
+      });
+      setShowEditModal(false);
+      fetchAllData();
+    } catch (err: any) {
+      setActionErr(err?.message || "Could not save the lead.");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -233,8 +323,7 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
       });
       await fetchAllData();
     } catch (err) {
-      console.error("Error converting lead:", err);
-      alert("Error converting lead");
+      setActionErr((err as any)?.message || "Could not convert the lead.");
     } finally {
       setConverting(false);
     }
@@ -254,8 +343,7 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
         sync: result,
       });
     } catch (err) {
-      console.error("Error re-importing placement:", err);
-      alert("Error re-importing placement");
+      setActionErr((err as any)?.message || "Could not re-import placement.");
     } finally {
       setResyncing(false);
     }
@@ -263,11 +351,12 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
 
   const handleDeleteNote = async (noteId: string) => {
     if (!confirm("Delete this note?")) return;
+    setActionErr(null);
     try {
       await apiFetch(`/api/lead-notes/${noteId}`, { method: "DELETE" });
       fetchAllData();
-    } catch (err) {
-      console.error("Error deleting note:", err);
+    } catch (err: any) {
+      setActionErr(err?.message || "Could not delete the note.");
     }
   };
 
@@ -276,6 +365,9 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
       case "NEW": return "bg-blue-100 text-blue-800";
       case "CONTACTED": return "bg-yellow-100 text-yellow-800";
       case "QUALIFIED": return "bg-green-100 text-green-800";
+      case "TRIAL_BOOKED": return "bg-indigo-100 text-indigo-800";
+      case "TRIAL_ATTENDED": return "bg-teal-100 text-teal-800";
+      case "NO_SHOW": return "bg-orange-100 text-orange-800";
       case "CONVERTED": return "bg-purple-100 text-purple-800";
       case "LOST": return "bg-red-100 text-red-800";
       default: return "bg-gray-100 text-gray-800";
@@ -300,6 +392,12 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
     : "";
   const placementImportLikely = leadNotesSuggestPlacementImport(combinedNotesForPlacement);
 
+  const anyModalOpen = showNoteModal || showActivityModal || showFollowupModal || showEditModal;
+  const modalErr = actionErr && (
+    <div className="mt-3 p-2 rounded-lg bg-red-50 text-red-700 text-sm" role="alert">{actionErr}</div>
+  );
+  const openModal = (open: (v: boolean) => void) => { setActionErr(null); open(true); };
+
   if (!lead) {
     return (
       <div className="text-center py-12">
@@ -320,6 +418,22 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
           onDismiss={() => setConvertBanner(null)}
         />
       )}
+      {actionErr && !anyModalOpen && (
+        <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm" role="alert">{actionErr}</div>
+      )}
+      {loadErrs.length > 0 && (
+        <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-sm" role="alert">
+          Some sections could not be loaded, so they show as empty: {loadErrs.join("; ")}
+        </div>
+      )}
+      {lead.status?.toUpperCase() === "CONVERTED" && !lead.convertedStudentId && (
+        <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-sm flex flex-wrap items-center gap-3">
+          <span>This lead is marked converted, but no student is linked yet.</span>
+          <button onClick={() => openConvertModal()} disabled={converting} className="underline font-medium disabled:opacity-50">
+            Link a student
+          </button>
+        </div>
+      )}
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
@@ -339,14 +453,10 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
             onChange={(e) => handleUpdateStatus(e.target.value)}
             className={`px-4 py-2 rounded-lg border font-medium ${getStatusColor(lead.status)}`}
           >
-            <option value="NEW">NEW</option>
-            <option value="CONTACTED">CONTACTED</option>
-            <option value="QUALIFIED">QUALIFIED</option>
-            <option value="CONVERTED">CONVERTED</option>
-            <option value="LOST">LOST</option>
+            {LEAD_STATUSES.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}
           </select>
           <button
-            onClick={() => setShowEditModal(true)}
+            onClick={openEditModal}
             className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
           >
             ✏️ Edit
@@ -395,6 +505,15 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
             <p className="mt-1 font-medium">{lead.createdAt ? new Date(lead.createdAt).toLocaleDateString() : "Unknown"}</p>
             <p className="text-sm text-gray-500">Student Age: {lead.studentAge || "N/A"}</p>
           </div>
+          {(lead.interestedProgramId || lead.preferredSchedule) && (
+            <div className="md:col-span-3">
+              <h3 className="text-sm font-medium text-gray-500">Interest</h3>
+              {lead.interestedProgramId && (
+                <p className="mt-1 font-medium">{programs.find((pr) => pr.id === lead.interestedProgramId)?.name || "Program not found"}</p>
+              )}
+              {lead.preferredSchedule && <p className="text-sm text-gray-500">Preferred schedule: {lead.preferredSchedule}</p>}
+            </div>
+          )}
         </div>
         {lead.notes && (
           <div className="mt-4 pt-4 border-t">
@@ -483,17 +602,17 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
             <div className="bg-blue-50 p-4 rounded-lg">
               <h4 className="font-medium text-blue-800">📝 Notes</h4>
               <p className="text-2xl font-bold text-blue-600">{notes.length}</p>
-              <button onClick={() => setShowNoteModal(true)} className="mt-2 text-sm text-blue-600 hover:underline">+ Add Note</button>
+              <button onClick={() => openModal(setShowNoteModal)} className="mt-2 text-sm text-blue-600 hover:underline">+ Add Note</button>
             </div>
             <div className="bg-green-50 p-4 rounded-lg">
               <h4 className="font-medium text-green-800">📋 Activities</h4>
               <p className="text-2xl font-bold text-green-600">{activities.length}</p>
-              <button onClick={() => setShowActivityModal(true)} className="mt-2 text-sm text-green-600 hover:underline">+ Log Activity</button>
+              <button onClick={() => openModal(setShowActivityModal)} className="mt-2 text-sm text-green-600 hover:underline">+ Log Activity</button>
             </div>
             <div className="bg-yellow-50 p-4 rounded-lg">
               <h4 className="font-medium text-yellow-800">📞 Follow-ups</h4>
               <p className="text-2xl font-bold text-yellow-600">{followups.length}</p>
-              <button onClick={() => setShowFollowupModal(true)} className="mt-2 text-sm text-yellow-600 hover:underline">+ Schedule</button>
+              <button onClick={() => openModal(setShowFollowupModal)} className="mt-2 text-sm text-yellow-600 hover:underline">+ Schedule</button>
             </div>
             </div>
           </div>
@@ -503,7 +622,7 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
           <div>
             <div className="flex justify-between items-center mb-4">
               <h3 className="text-lg font-semibold">Lead Notes</h3>
-              <button onClick={() => setShowNoteModal(true)} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">+ Add Note</button>
+              <button onClick={() => openModal(setShowNoteModal)} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">+ Add Note</button>
             </div>
             {notes.length === 0 ? (
               <p className="text-gray-500 text-center py-8">No notes yet. Add your first note!</p>
@@ -527,7 +646,7 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
           <div>
             <div className="flex justify-between items-center mb-4">
               <h3 className="text-lg font-semibold">Activity Log</h3>
-              <button onClick={() => setShowActivityModal(true)} className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700">+ Log Activity</button>
+              <button onClick={() => openModal(setShowActivityModal)} className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700">+ Log Activity</button>
             </div>
             {activities.length === 0 ? (
               <p className="text-gray-500 text-center py-8">No activities logged yet.</p>
@@ -557,7 +676,7 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
           <div>
             <div className="flex justify-between items-center mb-4">
               <h3 className="text-lg font-semibold">Scheduled Follow-ups</h3>
-              <button onClick={() => setShowFollowupModal(true)} className="px-4 py-2 bg-yellow-600 text-white rounded-lg hover:bg-yellow-700">+ Schedule</button>
+              <button onClick={() => openModal(setShowFollowupModal)} className="px-4 py-2 bg-yellow-600 text-white rounded-lg hover:bg-yellow-700">+ Schedule</button>
             </div>
             {followups.length === 0 ? (
               <p className="text-gray-500 text-center py-8">No follow-ups scheduled.</p>
@@ -571,10 +690,24 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
                         <p className="text-sm text-gray-600">{followup.notes}</p>
                       </div>
                       <div className="text-right">
-                        <p className="text-sm font-medium">{followup.nextFollowupDate ? new Date(followup.nextFollowupDate).toLocaleDateString() : "TBD"}</p>
-                        <span className={`text-xs px-2 py-1 rounded-full ${followup.outcome ? "bg-green-100 text-green-800" : "bg-yellow-100 text-yellow-800"}`}>
-                          {followup.outcome || "Pending"}
-                        </span>
+                        <p className="text-sm font-medium">
+                          {followup.scheduledAt
+                            ? new Date(followup.scheduledAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })
+                            : followup.nextFollowupDate ? new Date(followup.nextFollowupDate).toLocaleDateString() : "TBD"}
+                        </p>
+                        {(() => {
+                          const st = String(followup.status || "PENDING").toUpperCase();
+                          const overdue = st === "PENDING" && !!followup.scheduledAt && new Date(followup.scheduledAt).getTime() < Date.now();
+                          const label = st === "DONE" ? "Completed" : st === "SKIPPED" ? "Skipped" : st === "FAILED" ? "Failed" : overdue ? "Overdue" : "Pending";
+                          const cls = label === "Completed" ? "bg-green-100 text-green-800"
+                            : label === "Overdue" || label === "Failed" ? "bg-red-100 text-red-800"
+                            : label === "Skipped" ? "bg-gray-100 text-gray-600" : "bg-yellow-100 text-yellow-800";
+                          return (
+                            <span className={`text-xs px-2 py-1 rounded-full ${cls}`}>
+                              {label}{followup.outcome ? ` · ${followup.outcome}` : ""}
+                            </span>
+                          );
+                        })()}
                       </div>
                     </div>
                   </div>
@@ -596,6 +729,7 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
               placeholder="Enter your note..."
               className="w-full px-4 py-2 border rounded-lg h-32 resize-none"
             />
+            {modalErr}
             <div className="flex justify-end gap-2 mt-4">
               <button onClick={() => setShowNoteModal(false)} className="px-4 py-2 border rounded-lg">Cancel</button>
               <button onClick={handleAddNote} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">Save</button>
@@ -649,6 +783,7 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
                 </select>
               </div>
             </div>
+            {modalErr}
             <div className="flex justify-end gap-2 mt-4">
               <button onClick={() => setShowActivityModal(false)} className="px-4 py-2 border rounded-lg">Cancel</button>
               <button onClick={handleAddActivity} className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700">Save</button>
@@ -677,7 +812,7 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
                 </select>
               </div>
               <div>
-                <label className="block text-sm font-medium mb-1">Date</label>
+                <label className="block text-sm font-medium mb-1">Date &amp; time</label>
                 <input
                   type="datetime-local"
                   value={newFollowup.nextFollowupDate}
@@ -695,9 +830,106 @@ export default function LeadDetailPage({ params }: { params: { id: string } }) {
                 />
               </div>
             </div>
+            {modalErr}
             <div className="flex justify-end gap-2 mt-4">
               <button onClick={() => setShowFollowupModal(false)} className="px-4 py-2 border rounded-lg">Cancel</button>
               <button onClick={handleAddFollowup} className="px-4 py-2 bg-yellow-600 text-white rounded-lg hover:bg-yellow-700">Schedule</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Lead Modal */}
+      {showEditModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-xl p-6 w-full max-w-lg mx-4 max-h-[90vh] overflow-y-auto">
+            <h2 className="text-lg font-semibold mb-4">Edit Lead</h2>
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium mb-1">Name *</label>
+                <input
+                  value={editForm.parentName}
+                  onChange={(e) => setEditForm({ ...editForm, parentName: e.target.value })}
+                  className="w-full px-4 py-2 border rounded-lg"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium mb-1">Phone *</label>
+                  <input
+                    value={editForm.parentPhone}
+                    onChange={(e) => setEditForm({ ...editForm, parentPhone: e.target.value })}
+                    className="w-full px-4 py-2 border rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-1">Email</label>
+                  <input
+                    type="email"
+                    value={editForm.parentEmail}
+                    onChange={(e) => setEditForm({ ...editForm, parentEmail: e.target.value })}
+                    className="w-full px-4 py-2 border rounded-lg"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium mb-1">Status</label>
+                  <select
+                    value={editForm.status}
+                    onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
+                    className="w-full px-4 py-2 border rounded-lg"
+                  >
+                    {LEAD_STATUSES.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-1">Centre</label>
+                  <select
+                    value={editForm.centerId}
+                    onChange={(e) => setEditForm({ ...editForm, centerId: e.target.value })}
+                    className="w-full px-4 py-2 border rounded-lg"
+                  >
+                    {!lead.centerId && <option value="">Unassigned</option>}
+                    {centers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1">Interested program</label>
+                <select
+                  value={editForm.interestedProgramId}
+                  onChange={(e) => setEditForm({ ...editForm, interestedProgramId: e.target.value })}
+                  className="w-full px-4 py-2 border rounded-lg"
+                >
+                  {!lead.interestedProgramId && <option value="">Not set</option>}
+                  {programs.map((pr) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1">Preferred schedule</label>
+                <input
+                  value={editForm.preferredSchedule}
+                  onChange={(e) => setEditForm({ ...editForm, preferredSchedule: e.target.value })}
+                  className="w-full px-4 py-2 border rounded-lg"
+                  placeholder="e.g. Weekday evenings"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1">Notes</label>
+                <textarea
+                  value={editForm.notes}
+                  onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
+                  className="w-full px-4 py-2 border rounded-lg h-24 resize-none"
+                />
+              </div>
+            </div>
+            {modalErr}
+            <div className="flex justify-end gap-2 mt-4">
+              <button onClick={() => setShowEditModal(false)} disabled={saving} className="px-4 py-2 border rounded-lg">Cancel</button>
+              <button onClick={handleSaveEdit} disabled={saving} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">
+                {saving ? "Saving…" : "Save changes"}
+              </button>
             </div>
           </div>
         </div>

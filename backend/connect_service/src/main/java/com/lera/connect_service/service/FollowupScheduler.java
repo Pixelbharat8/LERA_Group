@@ -16,7 +16,11 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Auto-send for follow-up cadences. Every minute it fires due, not-yet-actioned steps:
+ * Auto-send for follow-up cadences. Every minute it fires due, not-yet-actioned SEQUENCE steps
+ * (notes tagged "[Sequence name] ..." by sequence enrolment). A reminder a staff member created
+ * by hand is never touched: it stays PENDING until a person completes it, so it can genuinely
+ * become overdue, and its internal notes are never emailed or texted to a parent.
+ * For each sequence step it:
  *  - notifies the assigned rep in-app (+ push) — always;
  *  - for an EMAIL step, emails the parent via EmailService (which actually sends when
  *    spring.mail.enabled=true, otherwise logs — no fabricated delivery);
@@ -40,7 +44,11 @@ public class FollowupScheduler {
         LocalDateTime now = LocalDateTime.now();
         // Bounded, oldest-first so a backlog drains over several ticks rather than firing at once.
         List<Followup> due = followupRepository
-                .findTop100ByStatusAndScheduledAtLessThanEqualOrderByScheduledAtAsc("PENDING", now);
+                .findTop100ByStatusAndScheduledAtLessThanEqualAndNotesStartingWithOrderByScheduledAtAsc(
+                        "PENDING", now, "[")
+                .stream()
+                .filter(f -> isSequenceStep(f.getNotes()))
+                .toList();
         if (due.isEmpty()) return;
 
         LocalDateTime staleBefore = now.minusDays(7);
@@ -92,6 +100,14 @@ public class FollowupScheduler {
             }
         }
         log.info("Auto-send: sent {} due follow-up(s), skipped {} stale", sent, skipped);
+    }
+
+    private static final java.util.regex.Pattern SEQUENCE_TAG =
+            java.util.regex.Pattern.compile("^\\[[^\\]]+\\]\\s*");
+
+    /** True only for steps created by sequence enrolment, which prefixes notes with "[Sequence name] ". */
+    static boolean isSequenceStep(String notes) {
+        return notes != null && SEQUENCE_TAG.matcher(notes).find();
     }
 
     /** Drop a leading "[Sequence name] " tag for the outbound message. */

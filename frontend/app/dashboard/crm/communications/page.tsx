@@ -47,7 +47,10 @@ export default function CommunicationsPage() {
   const [showCallModal, setShowCallModal] = useState(false);
   const [showEmailModal, setShowEmailModal] = useState(false);
   const [callForm, setCallForm] = useState({ phoneNumber: "", callType: "OUTBOUND", duration: 0, outcome: "", notes: "" });
-  const [emailForm, setEmailForm] = useState({ emailTo: "", emailSubject: "", emailBody: "" });
+  const [emailForm, setEmailForm] = useState({ leadId: "", emailTo: "", emailSubject: "", emailBody: "" });
+  const [leads, setLeads] = useState<{ id: string; name: string; email: string }[]>([]);
+  const [callErr, setCallErr] = useState<string | null>(null);
+  const [emailErr, setEmailErr] = useState<string | null>(null);
 
   useEffect(() => {
     if (!userLoading) {
@@ -59,15 +62,22 @@ export default function CommunicationsPage() {
     setLoading(true);
     try {
       const emailUrl = buildCenterFilterUrl(
-        "/api/email-logs",
+        "/api/email-logs?size=1000",
         shouldFilterByCenter ? userCenterId : null
       );
-      const [calls, emails] = await Promise.all([
+      const leadsUrl = buildCenterFilterUrl("/api/leads", shouldFilterByCenter ? userCenterId : null);
+      const [calls, emails, leadRows] = await Promise.all([
         apiFetch("/api/call-logs").catch(() => []),
         apiFetch(emailUrl).catch(() => []),
+        apiFetch(leadsUrl).catch(() => []),
       ]);
       setCallLogs(Array.isArray(calls) ? calls : []);
       setEmailLogs(Array.isArray(emails) ? emails : []);
+      setLeads((Array.isArray(leadRows) ? leadRows : []).map((l: any) => ({
+        id: l.id,
+        name: l.parentName || l.studentName || "Lead",
+        email: l.parentEmail || "",
+      })));
     } catch (err) {
       console.error("Error fetching logs:", err);
     } finally {
@@ -76,6 +86,7 @@ export default function CommunicationsPage() {
   };
 
   const handleLogCall = async () => {
+    setCallErr(null);
     try {
       await apiFetch("/api/call-logs", {
         method: "POST",
@@ -84,26 +95,48 @@ export default function CommunicationsPage() {
       setShowCallModal(false);
       setCallForm({ phoneNumber: "", callType: "OUTBOUND", duration: 0, outcome: "", notes: "" });
       fetchLogs();
-    } catch (err) {
-      console.error("Error logging call:", err);
+    } catch (err: any) {
+      setCallErr(err?.message || "Could not log the call.");
     }
   };
 
-  const handleSendEmail = async () => {
+  // This records an email that was sent elsewhere; nothing is delivered from here, so the row
+  // is stored as LOGGED rather than SENT.
+  const handleLogEmail = async () => {
+    setEmailErr(null);
+    if (!emailForm.emailTo.trim() || !emailForm.emailSubject.trim()) {
+      setEmailErr("Recipient and subject are required.");
+      return;
+    }
+    // The list is filtered by the lead's centre, so a centre-scoped user who logs an email with
+    // no lead would never see their own row again.
+    if (shouldFilterByCenter && !emailForm.leadId) {
+      setEmailErr("Select the lead this email was sent to.");
+      return;
+    }
     try {
       await apiFetch("/api/email-logs", {
         method: "POST",
-        body: JSON.stringify({ ...emailForm, emailStatus: "SENT" }),
+        body: JSON.stringify({
+          leadId: emailForm.leadId || null,
+          emailTo: emailForm.emailTo.trim(),
+          emailSubject: emailForm.emailSubject.trim(),
+          emailBody: emailForm.emailBody,
+          emailStatus: "LOGGED",
+        }),
       });
       setShowEmailModal(false);
-      setEmailForm({ emailTo: "", emailSubject: "", emailBody: "" });
+      setEmailForm({ leadId: "", emailTo: "", emailSubject: "", emailBody: "" });
       fetchLogs();
-      toast("Email logged successfully!", "success");
-    } catch (err) {
-      console.error("Error sending email:", err);
-      toast("Could not log the email. Nothing was saved.", "error");
+      toast("Email logged.", "success");
+    } catch (err: any) {
+      setEmailErr(err?.message || "Could not log the email. Nothing was saved.");
     }
   };
+
+  // Every row here was written by the log form — none was delivered by this system — so a
+  // stored "SENT" from before the relabel reads as logged too.
+  const emailStatusLabel = (s?: string) => (!s || s === "SENT" || s === "LOGGED" ? "Logged" : s);
 
   const formatDuration = (seconds?: number) => {
     if (!seconds) return "0:00";
@@ -133,26 +166,26 @@ export default function CommunicationsPage() {
             <span className="text-gray-900">Communications</span>
           </div>
           <h1 className="text-3xl font-bold text-gray-900">📞 Communications Log</h1>
-          <p className="text-gray-500">Track all calls and emails with leads</p>
+          <p className="text-gray-500">A record of calls and emails with leads. Logging an email here does not send it.</p>
         </div>
         <div className="flex gap-2">
           <button
-            onClick={() => setShowCallModal(true)}
+            onClick={() => { setCallErr(null); setShowCallModal(true); }}
             className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700"
           >
             📞 Log Call
           </button>
           <button
-            onClick={() => setShowEmailModal(true)}
+            onClick={() => { setEmailErr(null); setShowEmailModal(true); }}
             className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
           >
-            📧 Send Email
+            📧 Log email
           </button>
         </div>
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="bg-white rounded-xl shadow-sm p-6">
           <div className="flex items-center gap-4">
             <div className="w-12 h-12 bg-green-100 rounded-lg flex items-center justify-center text-2xl">📞</div>
@@ -167,7 +200,7 @@ export default function CommunicationsPage() {
             <div className="w-12 h-12 bg-blue-100 rounded-lg flex items-center justify-center text-2xl">📧</div>
             <div>
               <p className="text-2xl font-bold">{emailLogs.length}</p>
-              <p className="text-sm text-gray-500">Total Emails</p>
+              <p className="text-sm text-gray-500">Emails Logged</p>
             </div>
           </div>
         </div>
@@ -177,15 +210,6 @@ export default function CommunicationsPage() {
             <div>
               <p className="text-2xl font-bold">{callLogs.filter(c => c.outcome === "CONNECTED").length}</p>
               <p className="text-sm text-gray-500">Connected Calls</p>
-            </div>
-          </div>
-        </div>
-        <div className="bg-white rounded-xl shadow-sm p-6">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 bg-yellow-100 rounded-lg flex items-center justify-center text-2xl">👀</div>
-            <div>
-              <p className="text-2xl font-bold">{emailLogs.filter(e => e.openedAt).length}</p>
-              <p className="text-sm text-gray-500">Emails Opened</p>
             </div>
           </div>
         </div>
@@ -274,36 +298,34 @@ export default function CommunicationsPage() {
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">To</th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Subject</th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Sent</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Opened</th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Logged at</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
                 {emailLogs.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-6 py-12 text-center text-gray-500">
-                      No email logs yet. Send your first email!
+                    <td colSpan={4} className="px-6 py-12 text-center text-gray-500">
+                      No emails logged yet.
                     </td>
                   </tr>
                 ) : (
                   emailLogs.map((email) => (
                     <tr key={email.id} className="hover:bg-gray-50">
-                      <td className="px-6 py-4">{email.emailTo || "—"}</td>
+                      <td className="px-6 py-4">
+                        {email.emailTo || "—"}
+                        {email.leadName && <span className="block text-xs text-gray-500">{email.leadName}</span>}
+                      </td>
                       <td className="px-6 py-4 max-w-xs truncate">{email.emailSubject || "—"}</td>
                       <td className="px-6 py-4">
                         <span className={`px-2 py-1 text-xs rounded-full ${
-                          email.emailStatus === "SENT" ? "bg-green-100 text-green-800" :
                           email.emailStatus === "FAILED" ? "bg-red-100 text-red-800" :
                           "bg-gray-100 text-gray-800"
                         }`}>
-                          {email.emailStatus || "—"}
+                          {emailStatusLabel(email.emailStatus)}
                         </span>
                       </td>
                       <td className="px-6 py-4 text-gray-500 text-sm">
                         {email.sentAt ? new Date(email.sentAt).toLocaleString() : "-"}
-                      </td>
-                      <td className="px-6 py-4 text-gray-500 text-sm">
-                        {email.openedAt ? new Date(email.openedAt).toLocaleString() : "Not opened"}
                       </td>
                     </tr>
                   ))
@@ -378,6 +400,7 @@ export default function CommunicationsPage() {
                 />
               </div>
             </div>
+            {callErr && <div className="mt-4 p-2 rounded-lg bg-red-50 text-red-700 text-sm" role="alert">{callErr}</div>}
             <div className="flex justify-end gap-2 mt-6">
               <button onClick={() => setShowCallModal(false)} className="px-4 py-2 border rounded-lg">Cancel</button>
               <button onClick={handleLogCall} className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700">Log Call</button>
@@ -386,12 +409,27 @@ export default function CommunicationsPage() {
         </div>
       )}
 
-      {/* Send Email Modal */}
+      {/* Log Email Modal */}
       {showEmailModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
           <div className="bg-white rounded-xl p-6 w-full max-w-lg mx-4">
-            <h2 className="text-lg font-semibold mb-4">📧 Send Email</h2>
+            <h2 className="text-lg font-semibold mb-1">📧 Log email</h2>
+            <p className="text-sm text-gray-500 mb-4">Records an email you sent from your own mailbox. This does not send anything.</p>
             <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium mb-1">Lead{shouldFilterByCenter ? " *" : ""}</label>
+                <select
+                  value={emailForm.leadId}
+                  onChange={(e) => {
+                    const picked = leads.find((l) => l.id === e.target.value);
+                    setEmailForm({ ...emailForm, leadId: e.target.value, emailTo: emailForm.emailTo || picked?.email || "" });
+                  }}
+                  className="w-full px-4 py-2 border rounded-lg"
+                >
+                  <option value="">{shouldFilterByCenter ? "Select a lead…" : "No lead"}</option>
+                  {leads.map((l) => <option key={l.id} value={l.id}>{l.name}{l.email ? ` — ${l.email}` : ""}</option>)}
+                </select>
+              </div>
               <div>
                 <label className="block text-sm font-medium mb-1">To Email *</label>
                 <input
@@ -418,13 +456,14 @@ export default function CommunicationsPage() {
                   value={emailForm.emailBody}
                   onChange={(e) => setEmailForm({ ...emailForm, emailBody: e.target.value })}
                   className="w-full px-4 py-2 border rounded-lg h-32 resize-none"
-                  placeholder="Email content..."
+                  placeholder="What the email said..."
                 />
               </div>
             </div>
+            {emailErr && <div className="mt-4 p-2 rounded-lg bg-red-50 text-red-700 text-sm" role="alert">{emailErr}</div>}
             <div className="flex justify-end gap-2 mt-6">
               <button onClick={() => setShowEmailModal(false)} className="px-4 py-2 border rounded-lg">Cancel</button>
-              <button onClick={handleSendEmail} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">Send</button>
+              <button onClick={handleLogEmail} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">Log email</button>
             </div>
           </div>
         </div>
