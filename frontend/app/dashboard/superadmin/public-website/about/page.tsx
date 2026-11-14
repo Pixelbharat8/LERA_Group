@@ -4,28 +4,48 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { apiFetch } from "../../../../../lib/api";
 
+// Exactly the keys the public About page reads from /api/cms-settings/map/about (and the same
+// ones Chairman → Website Content → About writes), so both editors edit the same content.
 interface AboutSettings {
-  about_title_en: string;
-  about_title_vi: string;
-  about_subtitle_en: string;
-  about_subtitle_vi: string;
-  about_description_en: string;
-  about_description_vi: string;
-  about_mission_en: string;
-  about_mission_vi: string;
-  about_vision_en: string;
-  about_vision_vi: string;
-  about_history_en: string;
-  about_history_vi: string;
-  about_values_en: string;
-  about_values_vi: string;
-  about_hero_image: string;
-  about_team_image: string;
-  years_experience: string;
-  students_count: string;
-  teachers_count: string;
-  centers_count: string;
+  about_hero_title_en: string;
+  about_hero_title_vi: string;
+  about_hero_desc_en: string;
+  about_hero_desc_vi: string;
+  about_story_title_en: string;
+  about_story_title_vi: string;
+  about_story_desc_en: string;
+  about_story_desc_vi: string;
+  about_mission_title_en: string;
+  about_mission_title_vi: string;
+  about_mission_desc_en: string;
+  about_mission_desc_vi: string;
+  about_vision_title_en: string;
+  about_vision_title_vi: string;
+  about_vision_desc_en: string;
+  about_vision_desc_vi: string;
+  stats_students: string;
+  stats_teachers: string;
+  stats_centers: string;
+  stats_satisfaction: string;
 }
+
+// Keys this editor wrote before, which no public page reads. Used once, on load, to carry text
+// already typed here over to the key that is read. The old stat counts are deliberately not
+// carried over: the public tiles are captioned "Students per class", "Qualified teachers",
+// "Aligned curriculum", "Welcoming ages from", so an old "5000+" would be published as
+// "5000+ Students per class".
+const LEGACY_KEYS: Partial<Record<keyof AboutSettings, string>> = {
+  about_hero_title_en: "about_title_en",
+  about_hero_title_vi: "about_title_vi",
+  about_hero_desc_en: "about_description_en",
+  about_hero_desc_vi: "about_description_vi",
+  about_story_desc_en: "about_history_en",
+  about_story_desc_vi: "about_history_vi",
+  about_mission_desc_en: "about_mission_en",
+  about_mission_desc_vi: "about_mission_vi",
+  about_vision_desc_en: "about_vision_en",
+  about_vision_desc_vi: "about_vision_vi",
+};
 
 /**
  * This is the public site's leadership team, stored in `leadership_team` and served by
@@ -56,27 +76,28 @@ export default function AboutPageEditor() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
 
+  // Defaults are the public About page's own fallbacks: Save writes every field.
   const [settings, setSettings] = useState<AboutSettings>({
-    about_title_en: "About LERA Academy",
-    about_title_vi: "Về LERA Academy",
-    about_subtitle_en: "Nurturing Tomorrow's Leaders",
-    about_subtitle_vi: "Nuôi Dưỡng Thế Hệ Lãnh Đạo Tương Lai",
-    about_description_en: "LERA Academy is a leading English education center committed to providing world-class language learning experiences for students of all ages.",
-    about_description_vi: "LERA Academy là trung tâm giáo dục Anh ngữ hàng đầu, cam kết mang đến trải nghiệm học ngôn ngữ đẳng cấp quốc tế cho học viên mọi lứa tuổi.",
-    about_mission_en: "To empower students with English language skills that open doors to global opportunities.",
-    about_mission_vi: "Trang bị cho học viên kỹ năng tiếng Anh, mở ra cánh cửa cơ hội toàn cầu.",
-    about_vision_en: "To be Vietnam's most trusted English education partner, producing confident communicators and future leaders.",
-    about_vision_vi: "Trở thành đối tác giáo dục Anh ngữ đáng tin cậy nhất Việt Nam, đào tạo những người giao tiếp tự tin và lãnh đạo tương lai.",
-    about_history_en: "Founded in 2018, LERA Academy started with a small classroom and a big dream. Today, we serve thousands of students across multiple centers.",
-    about_history_vi: "Thành lập năm 2018, LERA Academy bắt đầu với một phòng học nhỏ và giấc mơ lớn. Ngày nay, chúng tôi phục vụ hàng nghìn học viên tại nhiều trung tâm.",
-    about_values_en: "Excellence, Innovation, Care, Integrity",
-    about_values_vi: "Xuất sắc, Đổi mới, Tận tâm, Chính trực",
-    about_hero_image: "",
-    about_team_image: "",
-    years_experience: "7+",
-    students_count: "5000+",
-    teachers_count: "50+",
-    centers_count: "3",
+    about_hero_title_en: "About LERA Academy",
+    about_hero_title_vi: "Về LERA Academy",
+    about_hero_desc_en: "Empowering learners with English skills for global success",
+    about_hero_desc_vi: "Trao quyền cho người học với kỹ năng tiếng Anh để thành công toàn cầu",
+    about_story_title_en: "Our Story",
+    about_story_title_vi: "Câu chuyện của chúng tôi",
+    about_story_desc_en: "Founded in 2020, LERA Academy has been dedicated to providing high-quality English education combining modern AI technology with experienced native teachers.",
+    about_story_desc_vi: "Được thành lập năm 2020, LERA Academy đã cống hiến cho việc cung cấp giáo dục tiếng Anh chất lượng cao kết hợp công nghệ AI hiện đại với giáo viên bản ngữ giàu kinh nghiệm.",
+    about_mission_title_en: "Our Mission",
+    about_mission_title_vi: "Sứ mệnh của chúng tôi",
+    about_mission_desc_en: "To make English learning accessible, engaging, and effective for learners of all ages through innovative teaching methods.",
+    about_mission_desc_vi: "Làm cho việc học tiếng Anh trở nên dễ tiếp cận, hấp dẫn và hiệu quả cho người học ở mọi lứa tuổi thông qua các phương pháp giảng dạy sáng tạo.",
+    about_vision_title_en: "Our Vision",
+    about_vision_title_vi: "Tầm nhìn của chúng tôi",
+    about_vision_desc_en: "To become the leading English education center in Vietnam, nurturing confident global citizens.",
+    about_vision_desc_vi: "Trở thành trung tâm giáo dục tiếng Anh hàng đầu Việt Nam, nuôi dưỡng công dân toàn cầu tự tin.",
+    stats_students: "≤12",
+    stats_teachers: "100%",
+    stats_centers: "Cambridge",
+    stats_satisfaction: "2.5+",
   });
 
   const [teamMembers, setTeamMembers] = useState<LeadershipMember[]>([]);
@@ -98,7 +119,15 @@ export default function AboutPageEditor() {
     try {
       const data = await apiFetch("/api/cms-settings/map/about");
       if (data && Object.keys(data).length > 0) {
-        setSettings(prev => ({ ...prev, ...data }));
+        setSettings(prev => {
+          const next = { ...prev };
+          (Object.keys(prev) as (keyof AboutSettings)[]).forEach((key) => {
+            const legacy = LEGACY_KEYS[key];
+            const value = data[key] || (legacy ? data[legacy] : "");
+            if (value) next[key] = value;
+          });
+          return next;
+        });
       }
     } catch (err) {
       console.log("Using default about settings");
@@ -245,8 +274,8 @@ export default function AboutPageEditor() {
                   <label className="block text-sm font-medium text-gray-700 mb-2">Title (English)</label>
                   <input
                     type="text"
-                    value={settings.about_title_en}
-                    onChange={(e) => updateSetting("about_title_en", e.target.value)}
+                    value={settings.about_hero_title_en}
+                    onChange={(e) => updateSetting("about_hero_title_en", e.target.value)}
                     className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
@@ -254,26 +283,8 @@ export default function AboutPageEditor() {
                   <label className="block text-sm font-medium text-gray-700 mb-2">Title (Vietnamese)</label>
                   <input
                     type="text"
-                    value={settings.about_title_vi}
-                    onChange={(e) => updateSetting("about_title_vi", e.target.value)}
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Subtitle (English)</label>
-                  <input
-                    type="text"
-                    value={settings.about_subtitle_en}
-                    onChange={(e) => updateSetting("about_subtitle_en", e.target.value)}
-                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Subtitle (Vietnamese)</label>
-                  <input
-                    type="text"
-                    value={settings.about_subtitle_vi}
-                    onChange={(e) => updateSetting("about_subtitle_vi", e.target.value)}
+                    value={settings.about_hero_title_vi}
+                    onChange={(e) => updateSetting("about_hero_title_vi", e.target.value)}
                     className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
@@ -282,8 +293,8 @@ export default function AboutPageEditor() {
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">Description (English)</label>
                 <textarea
-                  value={settings.about_description_en}
-                  onChange={(e) => updateSetting("about_description_en", e.target.value)}
+                  value={settings.about_hero_desc_en}
+                  onChange={(e) => updateSetting("about_hero_desc_en", e.target.value)}
                   rows={4}
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                 />
@@ -291,8 +302,8 @@ export default function AboutPageEditor() {
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">Description (Vietnamese)</label>
                 <textarea
-                  value={settings.about_description_vi}
-                  onChange={(e) => updateSetting("about_description_vi", e.target.value)}
+                  value={settings.about_hero_desc_vi}
+                  onChange={(e) => updateSetting("about_hero_desc_vi", e.target.value)}
                   rows={4}
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                 />
@@ -302,8 +313,8 @@ export default function AboutPageEditor() {
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">🎯 Mission (English)</label>
                   <textarea
-                    value={settings.about_mission_en}
-                    onChange={(e) => updateSetting("about_mission_en", e.target.value)}
+                    value={settings.about_mission_desc_en}
+                    onChange={(e) => updateSetting("about_mission_desc_en", e.target.value)}
                     rows={3}
                     className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                   />
@@ -311,8 +322,8 @@ export default function AboutPageEditor() {
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">🎯 Mission (Vietnamese)</label>
                   <textarea
-                    value={settings.about_mission_vi}
-                    onChange={(e) => updateSetting("about_mission_vi", e.target.value)}
+                    value={settings.about_mission_desc_vi}
+                    onChange={(e) => updateSetting("about_mission_desc_vi", e.target.value)}
                     rows={3}
                     className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                   />
@@ -320,8 +331,8 @@ export default function AboutPageEditor() {
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">🔭 Vision (English)</label>
                   <textarea
-                    value={settings.about_vision_en}
-                    onChange={(e) => updateSetting("about_vision_en", e.target.value)}
+                    value={settings.about_vision_desc_en}
+                    onChange={(e) => updateSetting("about_vision_desc_en", e.target.value)}
                     rows={3}
                     className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                   />
@@ -329,8 +340,8 @@ export default function AboutPageEditor() {
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">🔭 Vision (Vietnamese)</label>
                   <textarea
-                    value={settings.about_vision_vi}
-                    onChange={(e) => updateSetting("about_vision_vi", e.target.value)}
+                    value={settings.about_vision_desc_vi}
+                    onChange={(e) => updateSetting("about_vision_desc_vi", e.target.value)}
                     rows={3}
                     className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                   />
@@ -338,40 +349,19 @@ export default function AboutPageEditor() {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">💎 Core Values (English, comma-separated)</label>
-                <input
-                  type="text"
-                  value={settings.about_values_en}
-                  onChange={(e) => updateSetting("about_values_en", e.target.value)}
-                  placeholder="Excellence, Innovation, Care, Integrity"
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">💎 Core Values (Vietnamese, comma-separated)</label>
-                <input
-                  type="text"
-                  value={settings.about_values_vi}
-                  onChange={(e) => updateSetting("about_values_vi", e.target.value)}
-                  placeholder="Xuất sắc, Đổi mới, Tận tâm, Chính trực"
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">📜 History (English)</label>
+                <label className="block text-sm font-medium text-gray-700 mb-2">📜 Our Story (English)</label>
                 <textarea
-                  value={settings.about_history_en}
-                  onChange={(e) => updateSetting("about_history_en", e.target.value)}
+                  value={settings.about_story_desc_en}
+                  onChange={(e) => updateSetting("about_story_desc_en", e.target.value)}
                   rows={4}
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">📜 History (Vietnamese)</label>
+                <label className="block text-sm font-medium text-gray-700 mb-2">📜 Our Story (Vietnamese)</label>
                 <textarea
-                  value={settings.about_history_vi}
-                  onChange={(e) => updateSetting("about_history_vi", e.target.value)}
+                  value={settings.about_story_desc_vi}
+                  onChange={(e) => updateSetting("about_story_desc_vi", e.target.value)}
                   rows={4}
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                 />
@@ -382,41 +372,41 @@ export default function AboutPageEditor() {
           {/* Stats Tab */}
           {activeTab === "stats" && (
             <div className="space-y-6">
-              <p className="text-gray-600">These statistics are displayed on the About page and Home page.</p>
+              <p className="text-gray-600">These four values are shown on the public About page, each above the caption given here.</p>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
                 <div className="bg-blue-50 rounded-lg p-4">
-                  <label className="block text-sm font-medium text-blue-700 mb-2">🗓️ Years Experience</label>
+                  <label className="block text-sm font-medium text-blue-700 mb-2">Welcoming ages from</label>
                   <input
                     type="text"
-                    value={settings.years_experience}
-                    onChange={(e) => updateSetting("years_experience", e.target.value)}
+                    value={settings.stats_satisfaction}
+                    onChange={(e) => updateSetting("stats_satisfaction", e.target.value)}
                     className="w-full px-4 py-2 border border-blue-300 rounded-lg focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
                 <div className="bg-green-50 rounded-lg p-4">
-                  <label className="block text-sm font-medium text-green-700 mb-2">👨‍🎓 Students Count</label>
+                  <label className="block text-sm font-medium text-green-700 mb-2">Students per class</label>
                   <input
                     type="text"
-                    value={settings.students_count}
-                    onChange={(e) => updateSetting("students_count", e.target.value)}
+                    value={settings.stats_students}
+                    onChange={(e) => updateSetting("stats_students", e.target.value)}
                     className="w-full px-4 py-2 border border-green-300 rounded-lg focus:ring-2 focus:ring-green-500"
                   />
                 </div>
                 <div className="bg-purple-50 rounded-lg p-4">
-                  <label className="block text-sm font-medium text-purple-700 mb-2">👨‍🏫 Teachers Count</label>
+                  <label className="block text-sm font-medium text-purple-700 mb-2">Qualified teachers</label>
                   <input
                     type="text"
-                    value={settings.teachers_count}
-                    onChange={(e) => updateSetting("teachers_count", e.target.value)}
+                    value={settings.stats_teachers}
+                    onChange={(e) => updateSetting("stats_teachers", e.target.value)}
                     className="w-full px-4 py-2 border border-purple-300 rounded-lg focus:ring-2 focus:ring-purple-500"
                   />
                 </div>
                 <div className="bg-orange-50 rounded-lg p-4">
-                  <label className="block text-sm font-medium text-orange-700 mb-2">🏢 Centers Count</label>
+                  <label className="block text-sm font-medium text-orange-700 mb-2">Aligned curriculum</label>
                   <input
                     type="text"
-                    value={settings.centers_count}
-                    onChange={(e) => updateSetting("centers_count", e.target.value)}
+                    value={settings.stats_centers}
+                    onChange={(e) => updateSetting("stats_centers", e.target.value)}
                     className="w-full px-4 py-2 border border-orange-300 rounded-lg focus:ring-2 focus:ring-orange-500"
                   />
                 </div>
@@ -525,37 +515,36 @@ export default function AboutPageEditor() {
           {activeTab === "preview" && (
             <div className="bg-gray-100 rounded-lg p-6">
               <div className="dash-card p-8 max-w-3xl mx-auto">
-                <h1 className="text-3xl font-bold text-gray-900 mb-2">{settings.about_title_en}</h1>
-                <p className="text-xl text-blue-600 mb-6">{settings.about_subtitle_en}</p>
-                <p className="text-gray-700 mb-8">{settings.about_description_en}</p>
+                <h1 className="text-3xl font-bold text-gray-900 mb-2">{settings.about_hero_title_en}</h1>
+                <p className="text-gray-700 mb-8">{settings.about_hero_desc_en}</p>
 
                 <div className="grid grid-cols-2 gap-6 mb-8">
                   <div className="bg-blue-50 rounded-lg p-4">
                     <h3 className="font-bold text-blue-900 mb-2">🎯 Mission</h3>
-                    <p className="text-sm text-gray-700">{settings.about_mission_en}</p>
+                    <p className="text-sm text-gray-700">{settings.about_mission_desc_en}</p>
                   </div>
                   <div className="bg-green-50 rounded-lg p-4">
                     <h3 className="font-bold text-green-900 mb-2">🔭 Vision</h3>
-                    <p className="text-sm text-gray-700">{settings.about_vision_en}</p>
+                    <p className="text-sm text-gray-700">{settings.about_vision_desc_en}</p>
                   </div>
                 </div>
 
                 <div className="flex justify-center gap-8 py-6 border-t border-b">
                   <div className="text-center">
-                    <div className="text-3xl font-bold text-blue-600">{settings.years_experience}</div>
-                    <div className="text-sm text-gray-500">Years</div>
+                    <div className="text-3xl font-bold text-blue-600">{settings.stats_satisfaction}</div>
+                    <div className="text-sm text-gray-500">Welcoming ages from</div>
                   </div>
                   <div className="text-center">
-                    <div className="text-3xl font-bold text-green-600">{settings.students_count}</div>
-                    <div className="text-sm text-gray-500">Students</div>
+                    <div className="text-3xl font-bold text-green-600">{settings.stats_students}</div>
+                    <div className="text-sm text-gray-500">Students per class</div>
                   </div>
                   <div className="text-center">
-                    <div className="text-3xl font-bold text-purple-600">{settings.teachers_count}</div>
-                    <div className="text-sm text-gray-500">Teachers</div>
+                    <div className="text-3xl font-bold text-purple-600">{settings.stats_teachers}</div>
+                    <div className="text-sm text-gray-500">Qualified teachers</div>
                   </div>
                   <div className="text-center">
-                    <div className="text-3xl font-bold text-orange-600">{settings.centers_count}</div>
-                    <div className="text-sm text-gray-500">Centers</div>
+                    <div className="text-3xl font-bold text-orange-600">{settings.stats_centers}</div>
+                    <div className="text-sm text-gray-500">Aligned curriculum</div>
                   </div>
                 </div>
               </div>

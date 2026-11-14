@@ -56,14 +56,14 @@ export default function TermsContentPage() {
     setIsSaving(true);
     try {
       const settings = [
-        { settingKey: "terms_title_en", settingValue: titleEN, page: "terms" },
-        { settingKey: "terms_title_vi", settingValue: titleVI, page: "terms" },
-        { settingKey: "terms_last_updated_en", settingValue: lastUpdatedEN, page: "terms" },
-        { settingKey: "terms_last_updated_vi", settingValue: lastUpdatedVI, page: "terms" },
-        { settingKey: "terms_intro_en", settingValue: introEN, page: "terms" },
-        { settingKey: "terms_intro_vi", settingValue: introVI, page: "terms" },
-        { settingKey: "terms_sections_en", settingValue: JSON.stringify(sectionsEN), page: "terms" },
-        { settingKey: "terms_sections_vi", settingValue: JSON.stringify(sectionsVI), page: "terms" }
+        { settingKey: "terms_title_en", settingValue: titleEN, category: "terms" },
+        { settingKey: "terms_title_vi", settingValue: titleVI, category: "terms" },
+        { settingKey: "terms_last_updated_en", settingValue: lastUpdatedEN, category: "terms" },
+        { settingKey: "terms_last_updated_vi", settingValue: lastUpdatedVI, category: "terms" },
+        { settingKey: "terms_intro_en", settingValue: introEN, category: "terms" },
+        { settingKey: "terms_intro_vi", settingValue: introVI, category: "terms" },
+        { settingKey: "terms_sections_en", settingValue: JSON.stringify(sectionsEN), category: "terms" },
+        { settingKey: "terms_sections_vi", settingValue: JSON.stringify(sectionsVI), category: "terms" }
       ];
 
       await apiFetch("/api/cms-settings/batch", {

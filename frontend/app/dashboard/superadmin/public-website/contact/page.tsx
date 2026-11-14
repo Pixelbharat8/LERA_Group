@@ -45,6 +45,7 @@ export default function ContactPageEditor() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
   
   const [settings, setSettings] = useState<ContactSettings>({
     contact_address: "95 Hải Đăng, khu đô thị Vinhomes Marina, phường An Biên, Hải Phòng",
@@ -61,7 +62,7 @@ export default function ContactPageEditor() {
     facebook_url: "https://www.facebook.com/profile.php?id=61580971978601",
     instagram_url: "https://instagram.com/leraacademy",
     tiktok_url: "https://tiktok.com/@leraacademy",
-    zalo_url: "https://zalo.me/leraacademy",
+    zalo_url: "https://zalo.me/0387633141",
     youtube_url: "https://youtube.com/leraacademy",
     linkedin_url: "",
   });
@@ -88,7 +89,9 @@ export default function ContactPageEditor() {
         setSettings(prev => ({ ...prev, ...data }));
       }
     } catch (err) {
-      console.log("Using default contact settings");
+      // Save writes every field, so saving after a failed load would overwrite the stored
+      // contact details with this form's defaults.
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -106,6 +109,7 @@ export default function ContactPageEditor() {
   };
 
   const handleSave = async () => {
+    if (loadFailed) return;
     setSaving(true);
     setMessage("");
     try {
@@ -187,12 +191,14 @@ export default function ContactPageEditor() {
         </div>
         <div className="flex items-center gap-3">
           {message && <span className={message.includes("✅") ? "text-green-600" : "text-red-600"}>{message}</span>}
+          {loadFailed && <span className="text-red-600 text-sm">Could not load the saved settings — reload before saving.</span>}
           <Link href="/contact" target="_blank" className="px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50">
             👁 Preview
           </Link>
           <button
             onClick={handleSave}
-            disabled={saving}
+            disabled={saving || loadFailed}
+            title={loadFailed ? "The saved contact settings could not be loaded. Reload the page before saving." : undefined}
             className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
           >
             {saving ? "⏳ Saving..." : "💾 Save Changes"}

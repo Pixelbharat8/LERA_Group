@@ -59,18 +59,18 @@ export default function ContactContentPage() {
     setIsSaving(true);
     try {
       const settings = [
-        { settingKey: "contact_hero_title_en", settingValue: heroTitleEN, page: "contact" },
-        { settingKey: "contact_hero_title_vi", settingValue: heroTitleVI, page: "contact" },
-        { settingKey: "contact_hero_subtitle_en", settingValue: heroSubtitleEN, page: "contact" },
-        { settingKey: "contact_hero_subtitle_vi", settingValue: heroSubtitleVI, page: "contact" },
-        { settingKey: "contact_phone", settingValue: phone, page: "contact" },
-        { settingKey: "contact_email", settingValue: email, page: "contact" },
-        { settingKey: "contact_address_en", settingValue: addressEN, page: "contact" },
-        { settingKey: "contact_address_vi", settingValue: addressVI, page: "contact" },
-        { settingKey: "contact_working_hours_en", settingValue: workingHoursEN, page: "contact" },
-        { settingKey: "contact_working_hours_vi", settingValue: workingHoursVI, page: "contact" },
-        { settingKey: "contact_form_title_en", settingValue: formTitleEN, page: "contact" },
-        { settingKey: "contact_form_title_vi", settingValue: formTitleVI, page: "contact" }
+        { settingKey: "contact_hero_title_en", settingValue: heroTitleEN, category: "contact" },
+        { settingKey: "contact_hero_title_vi", settingValue: heroTitleVI, category: "contact" },
+        { settingKey: "contact_hero_subtitle_en", settingValue: heroSubtitleEN, category: "contact" },
+        { settingKey: "contact_hero_subtitle_vi", settingValue: heroSubtitleVI, category: "contact" },
+        { settingKey: "contact_phone", settingValue: phone, category: "contact" },
+        { settingKey: "contact_email", settingValue: email, category: "contact" },
+        { settingKey: "contact_address_en", settingValue: addressEN, category: "contact" },
+        { settingKey: "contact_address_vi", settingValue: addressVI, category: "contact" },
+        { settingKey: "contact_working_hours_en", settingValue: workingHoursEN, category: "contact" },
+        { settingKey: "contact_working_hours_vi", settingValue: workingHoursVI, category: "contact" },
+        { settingKey: "contact_form_title_en", settingValue: formTitleEN, category: "contact" },
+        { settingKey: "contact_form_title_vi", settingValue: formTitleVI, category: "contact" }
       ];
 
       await apiFetch("/api/cms-settings/batch", {

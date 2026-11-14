@@ -106,19 +106,19 @@ export default function HeaderMenuPage() {
     setIsSaving(true);
     try {
       const cmsSettings = [
-        { settingKey: "header_menu_items", settingValue: JSON.stringify(menuItems), page: "header" },
-        { settingKey: "header_phone", settingValue: settings.phone, page: "header" },
-        { settingKey: "header_email", settingValue: settings.email, page: "header" },
-        { settingKey: "header_show_phone", settingValue: String(settings.showPhone), page: "header" },
-        { settingKey: "header_show_email", settingValue: String(settings.showEmail), page: "header" },
-        { settingKey: "header_facebook", settingValue: settings.facebookUrl, page: "header" },
-        { settingKey: "header_instagram", settingValue: settings.instagramUrl, page: "header" },
-        { settingKey: "header_youtube", settingValue: settings.youtubeUrl, page: "header" },
-        { settingKey: "header_linkedin", settingValue: settings.linkedinUrl, page: "header" },
-        { settingKey: "header_show_social", settingValue: String(settings.showSocialLinks), page: "header" },
-        { settingKey: "header_cta_text_en", settingValue: settings.ctaButtonText, page: "header" },
-        { settingKey: "header_cta_text_vi", settingValue: settings.ctaButtonTextVi, page: "header" },
-        { settingKey: "header_cta_url", settingValue: settings.ctaButtonUrl, page: "header" },
+        { settingKey: "header_menu_items", settingValue: JSON.stringify(menuItems), category: "header" },
+        { settingKey: "header_phone", settingValue: settings.phone, category: "header" },
+        { settingKey: "header_email", settingValue: settings.email, category: "header" },
+        { settingKey: "header_show_phone", settingValue: String(settings.showPhone), category: "header" },
+        { settingKey: "header_show_email", settingValue: String(settings.showEmail), category: "header" },
+        { settingKey: "header_facebook", settingValue: settings.facebookUrl, category: "header" },
+        { settingKey: "header_instagram", settingValue: settings.instagramUrl, category: "header" },
+        { settingKey: "header_youtube", settingValue: settings.youtubeUrl, category: "header" },
+        { settingKey: "header_linkedin", settingValue: settings.linkedinUrl, category: "header" },
+        { settingKey: "header_show_social", settingValue: String(settings.showSocialLinks), category: "header" },
+        { settingKey: "header_cta_text_en", settingValue: settings.ctaButtonText, category: "header" },
+        { settingKey: "header_cta_text_vi", settingValue: settings.ctaButtonTextVi, category: "header" },
+        { settingKey: "header_cta_url", settingValue: settings.ctaButtonUrl, category: "header" },
       ];
 
       await apiFetch("/api/cms-settings/batch", {

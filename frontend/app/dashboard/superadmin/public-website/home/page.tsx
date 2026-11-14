@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { apiFetch } from "../../../../../lib/api";
+import { uploadImage, uploadPublicPath } from "../../../../../lib/upload-file";
 
 const GALLERY_IMAGES = [
   { path: '/images/gallery/lera-hero.jpg', name: 'LERA Hero' },
@@ -12,17 +13,18 @@ const GALLERY_IMAGES = [
 export default function HomePageEditor() {
   const [showGallery, setShowGallery] = useState(false);
   const [content, setContent] = useState({
+    // Hero defaults mirror the fallbacks in app/page.tsx: Save writes every field, so a default
+    // that differs from the live page would be published the first time anyone saves.
     hero: {
       titleEN: "Ready for Knowledge for the Future",
       titleVI: "Sẵn Sàng Tri Thức Cho Tương Lai",
-      subtitleEN: "Cambridge Standard English",
-      subtitleVI: "Tiếng Anh Chuẩn Cambridge",
-      descriptionEN: "Specialized English programs helping children become confident and achieve high results",
-      descriptionVI: "Các chương trình học chuyên sâu, giúp trẻ tự tin và đạt thành tích cao",
-      ctaButtonTextEN: "Register Now",
-      ctaButtonTextVI: "Đăng Ký Ngay",
+      subtitleEN: "Where Excellence is the Standard",
+      subtitleVI: "Nơi Xuất Sắc Là Tiêu Chuẩn",
+      descriptionEN: "A premium English centre in Vietnam. International standards, native and Vietnamese teachers, and small classes that help every child grow with confidence.",
+      descriptionVI: "Trung tâm Anh ngữ cao cấp tại Việt Nam. Chuẩn quốc tế, giáo viên bản ngữ và Việt Nam, lớp học nhỏ giúp mỗi học viên tự tin tiến bộ.",
+      ctaButtonTextEN: "Book a free trial",
+      ctaButtonTextVI: "Đăng ký học thử",
       backgroundImage: "",
-      showForm: true,
     },
     formOffer: {
       titleEN: "GET 1 MONTH FREE ENGLISH LEARNING",
@@ -61,6 +63,7 @@ export default function HomePageEditor() {
   const [isSaving, setIsSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
     fetchContent();
@@ -68,7 +71,41 @@ export default function HomePageEditor() {
 
   const fetchContent = async () => {
     try {
-      const data = await apiFetch("/api/cms-settings/map/homepage").catch(() => ({}));
+      const data = await apiFetch("/api/cms-settings/map/homepage").catch(() => null);
+      // Gallery rows are saved under category "gallery" (where the homepage reads them), so they
+      // are not in the homepage map. Loading them from there always came back empty, and the next
+      // Save then replaced the real gallery with this editor's placeholder images.
+      const galleryData = await apiFetch("/api/cms-settings/map/gallery").catch(() => null);
+      // The homepage takes the hero image only from website-settings, and the hero title/subtitle
+      // from website-settings before the CMS (getContent in app/page.tsx).
+      const site = await apiFetch("/api/website-settings").catch(() => null);
+      // Save writes every field, so after a failed load it would overwrite the live homepage and
+      // gallery with this form's defaults.
+      if (!data || !galleryData || !site) setLoadFailed(true);
+      if (site?.hero_image || site?.hero_title_en || site?.hero_title_vi || site?.hero_subtitle_en || site?.hero_subtitle_vi) {
+        setContent(prev => ({
+          ...prev,
+          hero: {
+            ...prev.hero,
+            titleEN: site.hero_title_en || prev.hero.titleEN,
+            titleVI: site.hero_title_vi || prev.hero.titleVI,
+            subtitleEN: site.hero_subtitle_en || prev.hero.subtitleEN,
+            subtitleVI: site.hero_subtitle_vi || prev.hero.subtitleVI,
+            backgroundImage: site.hero_image || prev.hero.backgroundImage,
+          },
+        }));
+      }
+      if (galleryData && parseInt(galleryData.gallery_count) > 0) {
+        const loadedGallery: { src: string; captionEN: string; captionVI: string }[] = [];
+        for (let i = 0; i < parseInt(galleryData.gallery_count); i++) {
+          loadedGallery.push({
+            src: galleryData[`gallery_${i}_src`] || "",
+            captionEN: galleryData[`gallery_${i}_caption_en`] || "",
+            captionVI: galleryData[`gallery_${i}_caption_vi`] || "",
+          });
+        }
+        setContent(prev => ({ ...prev, gallery: loadedGallery }));
+      }
       if (data && Object.keys(data).length > 0) {
         // Parse stats from CMS settings
         const statsCount = parseInt(data.stats_count) || 4;
@@ -99,29 +136,19 @@ export default function HomePageEditor() {
             });
           }
 
-          // Parse gallery
-          const galleryCount = parseInt(data.gallery_count) || 0;
-          const loadedGallery = [];
-          for (let i = 0; i < galleryCount; i++) {
-            loadedGallery.push({
-              src: data[`gallery_${i}_src`] || prev.gallery[i]?.src || "",
-              captionEN: data[`gallery_${i}_caption_en`] || prev.gallery[i]?.captionEN || "",
-              captionVI: data[`gallery_${i}_caption_vi`] || prev.gallery[i]?.captionVI || "",
-            });
-          }
-
           return {
             hero: {
-              titleEN: data.hero_title_en || prev.hero.titleEN,
-              titleVI: data.hero_title_vi || prev.hero.titleVI,
-              subtitleEN: data.hero_subtitle_en || prev.hero.subtitleEN,
-              subtitleVI: data.hero_subtitle_vi || prev.hero.subtitleVI,
+              titleEN: site?.hero_title_en || data.hero_title_en || prev.hero.titleEN,
+              titleVI: site?.hero_title_vi || data.hero_title_vi || prev.hero.titleVI,
+              subtitleEN: site?.hero_subtitle_en || data.hero_subtitle_en || prev.hero.subtitleEN,
+              subtitleVI: site?.hero_subtitle_vi || data.hero_subtitle_vi || prev.hero.subtitleVI,
               descriptionEN: data.hero_description_en || prev.hero.descriptionEN,
               descriptionVI: data.hero_description_vi || prev.hero.descriptionVI,
-              ctaButtonTextEN: data.hero_cta_en || prev.hero.ctaButtonTextEN,
-              ctaButtonTextVI: data.hero_cta_vi || prev.hero.ctaButtonTextVI,
-              backgroundImage: data.hero_bg_image || prev.hero.backgroundImage,
-              showForm: data.hero_show_form !== "false",
+              // The homepage reads hero_cta_primary_*; hero_cta_* / hero_bg_image are this
+              // editor's old keys that nothing reads, kept only as a load fallback.
+              ctaButtonTextEN: data.hero_cta_primary_en || data.hero_cta_en || prev.hero.ctaButtonTextEN,
+              ctaButtonTextVI: data.hero_cta_primary_vi || data.hero_cta_vi || prev.hero.ctaButtonTextVI,
+              backgroundImage: site?.hero_image || data.hero_bg_image || prev.hero.backgroundImage,
             },
             formOffer: {
               titleEN: data.form_title_en || prev.formOffer.titleEN,
@@ -133,7 +160,7 @@ export default function HomePageEditor() {
             },
             stats: loadedStats.length > 0 ? loadedStats : prev.stats,
             features: loadedFeatures.length > 0 ? loadedFeatures : prev.features,
-            gallery: loadedGallery.length > 0 ? loadedGallery : prev.gallery,
+            gallery: prev.gallery,
             cta: {
               titleEN: data.cta_title_en || prev.cta.titleEN,
               titleVI: data.cta_title_vi || prev.cta.titleVI,
@@ -151,6 +178,7 @@ export default function HomePageEditor() {
   };
 
   const handleSave = async () => {
+    if (loadFailed) return;
     setIsSaving(true);
     setSaveMessage("");
     
@@ -163,10 +191,8 @@ export default function HomePageEditor() {
         { settingKey: "hero_subtitle_vi", settingValue: content.hero.subtitleVI, category: "homepage" },
         { settingKey: "hero_description_en", settingValue: content.hero.descriptionEN, category: "homepage" },
         { settingKey: "hero_description_vi", settingValue: content.hero.descriptionVI, category: "homepage" },
-        { settingKey: "hero_cta_en", settingValue: content.hero.ctaButtonTextEN, category: "homepage" },
-        { settingKey: "hero_cta_vi", settingValue: content.hero.ctaButtonTextVI, category: "homepage" },
-        { settingKey: "hero_bg_image", settingValue: content.hero.backgroundImage, category: "homepage" },
-        { settingKey: "hero_show_form", settingValue: String(content.hero.showForm), category: "homepage" },
+        { settingKey: "hero_cta_primary_en", settingValue: content.hero.ctaButtonTextEN, category: "homepage" },
+        { settingKey: "hero_cta_primary_vi", settingValue: content.hero.ctaButtonTextVI, category: "homepage" },
         { settingKey: "form_title_en", settingValue: content.formOffer.titleEN, category: "homepage" },
         { settingKey: "form_title_vi", settingValue: content.formOffer.titleVI, category: "homepage" },
         { settingKey: "form_subtitle_en", settingValue: content.formOffer.subtitleEN, category: "homepage" },
@@ -209,6 +235,19 @@ export default function HomePageEditor() {
       await apiFetch("/api/cms-settings/batch", {
         method: "POST",
         body: JSON.stringify(settings),
+      });
+      // The homepage reads these from website-settings (image: only there; title/subtitle: there
+      // first), so a CMS-only save never showed. An empty image is not sent, so the current one
+      // is never blanked.
+      await apiFetch("/api/website-settings/bulk", {
+        method: "PUT",
+        body: JSON.stringify({
+          hero_title_en: content.hero.titleEN,
+          hero_title_vi: content.hero.titleVI,
+          hero_subtitle_en: content.hero.subtitleEN,
+          hero_subtitle_vi: content.hero.subtitleVI,
+          ...(content.hero.backgroundImage ? { hero_image: content.hero.backgroundImage } : {}),
+        }),
       });
       setSaveMessage("✅ Changes saved successfully!");
     } catch (err) {
@@ -324,6 +363,9 @@ export default function HomePageEditor() {
           {saveMessage && (
             <span className="text-green-600 font-medium">{saveMessage}</span>
           )}
+          {loadFailed && (
+            <span className="text-red-600 text-sm">Could not load the saved content — reload before saving.</span>
+          )}
           <Link 
             href="/" 
             target="_blank"
@@ -333,7 +375,8 @@ export default function HomePageEditor() {
           </Link>
           <button
             onClick={handleSave}
-            disabled={isSaving}
+            disabled={isSaving || loadFailed}
+            title={loadFailed ? "The saved homepage content could not be loaded. Reload the page before saving." : undefined}
             className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 flex items-center gap-2"
           >
             {isSaving ? (
@@ -492,7 +535,23 @@ export default function HomePageEditor() {
                       </button>
                       <label className="flex-1 px-4 py-2 bg-green-50 text-green-700 rounded-lg border border-green-200 hover:bg-green-100 flex items-center justify-center gap-2 cursor-pointer">
                         📤 Upload
-                        <input type="file" accept="image/*" className="hidden" />
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = "";
+                            if (!file) return;
+                            try {
+                              const path = uploadPublicPath(await uploadImage(file));
+                              if (path) updateHero("backgroundImage", path);
+                              else alert("Upload failed. Please try a different image.");
+                            } catch {
+                              alert("Upload failed. Please try again.");
+                            }
+                          }}
+                        />
                       </label>
                     </div>
                   </div>
@@ -514,25 +573,6 @@ export default function HomePageEditor() {
                       </div>
                     )}
                   </div>
-                </div>
-              </div>
-
-              {/* Show Registration Form Toggle */}
-              <div className="border-t pt-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="font-bold text-gray-900">📝 Show Registration Form</h3>
-                    <p className="text-sm text-gray-500">Display the registration form in the hero section</p>
-                  </div>
-                  <label className="relative inline-flex items-center cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={content.hero.showForm}
-                      onChange={(e) => updateHero("showForm", e.target.checked)}
-                      className="sr-only peer"
-                    />
-                    <div className="w-11 h-6 bg-gray-200 peer-focus:ring-4 peer-focus:ring-blue-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
-                  </label>
                 </div>
               </div>
             </div>

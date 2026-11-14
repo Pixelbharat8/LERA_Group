@@ -82,14 +82,14 @@ export default function PrivacyContentPage() {
     setIsSaving(true);
     try {
       const settings = [
-        { settingKey: "privacy_title_en", settingValue: titleEN, page: "privacy" },
-        { settingKey: "privacy_title_vi", settingValue: titleVI, page: "privacy" },
-        { settingKey: "privacy_last_updated_en", settingValue: lastUpdatedEN, page: "privacy" },
-        { settingKey: "privacy_last_updated_vi", settingValue: lastUpdatedVI, page: "privacy" },
-        { settingKey: "privacy_intro_en", settingValue: introEN, page: "privacy" },
-        { settingKey: "privacy_intro_vi", settingValue: introVI, page: "privacy" },
-        { settingKey: "privacy_sections_en", settingValue: JSON.stringify(sectionsEN), page: "privacy" },
-        { settingKey: "privacy_sections_vi", settingValue: JSON.stringify(sectionsVI), page: "privacy" }
+        { settingKey: "privacy_title_en", settingValue: titleEN, category: "privacy" },
+        { settingKey: "privacy_title_vi", settingValue: titleVI, category: "privacy" },
+        { settingKey: "privacy_last_updated_en", settingValue: lastUpdatedEN, category: "privacy" },
+        { settingKey: "privacy_last_updated_vi", settingValue: lastUpdatedVI, category: "privacy" },
+        { settingKey: "privacy_intro_en", settingValue: introEN, category: "privacy" },
+        { settingKey: "privacy_intro_vi", settingValue: introVI, category: "privacy" },
+        { settingKey: "privacy_sections_en", settingValue: JSON.stringify(sectionsEN), category: "privacy" },
+        { settingKey: "privacy_sections_vi", settingValue: JSON.stringify(sectionsVI), category: "privacy" }
       ];
 
       await apiFetch("/api/cms-settings/batch", {

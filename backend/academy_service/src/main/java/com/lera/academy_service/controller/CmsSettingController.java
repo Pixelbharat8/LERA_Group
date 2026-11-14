@@ -145,6 +145,29 @@ public class CmsSettingController {
         });
     }
     
+    /**
+     * Several editors sent {@code page} instead of {@code category}. It was ignored, so their rows
+     * were stored with a null category and the public map/{category} read never returned them.
+     * Accept it as an alias; because an existing row takes the supplied category, the next save
+     * from a corrected editor also repairs the rows the broken ones left behind.
+     */
+    private static String batchCategory(Map<String, String> setting) {
+        String category = setting.get("category");
+        if (category == null || category.isBlank()) category = setting.get("page");
+        return category == null || category.isBlank() ? null : category;
+    }
+
+    private CmsSetting upsert(String key, String value, String category) {
+        CmsSetting row = cmsSettingRepository.findBySettingKey(key).orElseGet(() -> {
+            CmsSetting created = new CmsSetting();
+            created.setSettingKey(key);
+            return created;
+        });
+        row.setSettingValue(value);
+        if (category != null) row.setCategory(category);
+        return cmsSettingRepository.save(row);
+    }
+
     @PostMapping("/batch")
     @PreAuthorize(AcademyRoles.STAFF)
     public ResponseEntity<List<CmsSetting>> updateBatch(@Valid @RequestBody List<Map<String, String>> settings) {
@@ -152,19 +175,7 @@ public class CmsSettingController {
             // Support both 'key'/'value' and 'settingKey'/'settingValue' formats
             String key = setting.get("settingKey") != null ? setting.get("settingKey") : setting.get("key");
             String value = setting.get("settingValue") != null ? setting.get("settingValue") : setting.get("value");
-            String category = setting.get("category");
-            
-            return cmsSettingRepository.findBySettingKey(key).map(existing -> {
-                existing.setSettingValue(value);
-                if (category != null) existing.setCategory(category);
-                return cmsSettingRepository.save(existing);
-            }).orElseGet(() -> {
-                CmsSetting newSetting = new CmsSetting();
-                newSetting.setSettingKey(key);
-                newSetting.setSettingValue(value);
-                if (category != null) newSetting.setCategory(category);
-                return cmsSettingRepository.save(newSetting);
-            });
+            return upsert(key, value, batchCategory(setting));
         }).collect(Collectors.toList());
         
         return ResponseEntity.ok(savedSettings);
@@ -183,19 +194,7 @@ public class CmsSettingController {
             // Support both 'key'/'value' and 'settingKey'/'settingValue' formats
             String key = setting.get("settingKey") != null ? setting.get("settingKey") : setting.get("key");
             String value = setting.get("settingValue") != null ? setting.get("settingValue") : setting.get("value");
-            String category = setting.get("category");
-            
-            return cmsSettingRepository.findBySettingKey(key).map(existing -> {
-                existing.setSettingValue(value);
-                if (category != null) existing.setCategory(category);
-                return cmsSettingRepository.save(existing);
-            }).orElseGet(() -> {
-                CmsSetting newSetting = new CmsSetting();
-                newSetting.setSettingKey(key);
-                newSetting.setSettingValue(value);
-                if (category != null) newSetting.setCategory(category);
-                return cmsSettingRepository.save(newSetting);
-            });
+            return upsert(key, value, batchCategory(setting));
         }).collect(Collectors.toList());
         
         return ResponseEntity.ok(Map.of("success", true, "count", savedSettings.size()));

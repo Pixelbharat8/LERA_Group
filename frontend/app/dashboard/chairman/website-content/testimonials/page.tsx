@@ -14,7 +14,9 @@ interface Testimonial {
   contentVi?: string;
   rating?: number;
   isActive?: boolean;
-  imageUrl?: string;
+  // The Testimonial entity field. This editor used avatarUrl, which the entity has no field for,
+  // so the photo was silently dropped on every save.
+  avatarUrl?: string;
 }
 
 export default function TestimonialsContentPage() {
@@ -34,7 +36,7 @@ export default function TestimonialsContentPage() {
     contentVi: "",
     rating: 5,
     isActive: true,
-    imageUrl: ""
+    avatarUrl: ""
   };
 
   useEffect(() => {
@@ -341,8 +343,8 @@ export default function TestimonialsContentPage() {
                 <label className="block text-sm font-medium text-gray-700 mb-1">Image URL (Optional)</label>
                 <input
                   type="text"
-                  value={editingTestimonial.imageUrl || ""}
-                  onChange={(e) => setEditingTestimonial({ ...editingTestimonial, imageUrl: e.target.value })}
+                  value={editingTestimonial.avatarUrl || ""}
+                  onChange={(e) => setEditingTestimonial({ ...editingTestimonial, avatarUrl: e.target.value })}
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg"
                   placeholder="https://example.com/photo.jpg"
                 />

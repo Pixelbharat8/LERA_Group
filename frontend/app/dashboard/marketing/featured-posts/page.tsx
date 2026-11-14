@@ -48,18 +48,27 @@ export default function FeaturedPostsPage() {
   const [saving, setSaving] = useState(false);
   const [uploadingIdx, setUploadingIdx] = useState<number | null>(null);
   const [message, setMessage] = useState("");
+  // Save replaces the whole stored list, so saving after a failed load would write "[]" and
+  // empty the live homepage carousel. Save stays disabled until a load has succeeded.
+  const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
     (async () => {
       try {
-        const data: any = await apiFetch("/api/cms-settings/map/homepage").catch(() => ({}));
-        if (data?.facebook_page_url_en) setPageUrl(data.facebook_page_url_en);
-        if (data?.facebook_featured_posts_en) {
-          const parsed = JSON.parse(data.facebook_featured_posts_en);
-          if (Array.isArray(parsed)) setPosts(parsed.map((p: any) => ({ ...emptyPost, ...p })));
+        const data: any = await apiFetch("/api/cms-settings/map/homepage");
+        if (!data || typeof data !== "object") throw new Error("Unexpected response");
+        if (data.facebook_page_url_en) setPageUrl(data.facebook_page_url_en);
+        if (data.facebook_featured_posts_en) {
+          try {
+            const parsed = JSON.parse(data.facebook_featured_posts_en);
+            if (Array.isArray(parsed)) setPosts(parsed.map((p: any) => ({ ...emptyPost, ...p })));
+          } catch {
+            /* stored value is not valid JSON — the homepage cannot show it either, so let a save replace it */
+          }
         }
-      } catch {
-        /* ignore */
+      } catch (e) {
+        console.error("Could not load featured posts:", e);
+        setLoadFailed(true);
       }
       setLoading(false);
     })();
@@ -93,6 +102,7 @@ export default function FeaturedPostsPage() {
   };
 
   const save = async () => {
+    if (loadFailed) return;
     setSaving(true);
     setMessage("");
     try {
@@ -141,7 +151,7 @@ export default function FeaturedPostsPage() {
         </div>
         <button
           onClick={save}
-          disabled={saving}
+          disabled={saving || loading || loadFailed}
           className="px-5 py-2.5 bg-blue-600 text-white rounded-lg font-semibold hover:bg-blue-700 disabled:opacity-50 whitespace-nowrap"
         >
           {saving ? "Saving…" : "Save changes"}
@@ -149,6 +159,13 @@ export default function FeaturedPostsPage() {
       </div>
 
       {message && <div className="mb-4 p-3 rounded-lg bg-gray-50 border border-gray-200 text-sm">{message}</div>}
+      {loadFailed && (
+        <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
+          The posts currently on the homepage could not be loaded, so saving is disabled — saving now would replace them
+          with an empty list.{" "}
+          <button onClick={() => window.location.reload()} className="underline font-semibold">Reload</button> to try again.
+        </div>
+      )}
 
       {loading ? (
         <div className="py-16 text-center text-gray-400">Loading…</div>

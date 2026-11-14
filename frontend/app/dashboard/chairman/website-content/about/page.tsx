@@ -33,11 +33,14 @@ export default function AboutContentPage() {
   const [visionDescEN, setVisionDescEN] = useState("To become the leading English education center in Vietnam.");
   const [visionDescVI, setVisionDescVI] = useState("Trở thành trung tâm giáo dục tiếng Anh hàng đầu Việt Nam.");
 
-  // Stats
-  const [statsStudents, setStatsStudents] = useState("10,000+");
-  const [statsTeachers, setStatsTeachers] = useState("50+");
-  const [statsCenters, setStatsCenters] = useState("5");
-  const [statsSatisfaction, setStatsSatisfaction] = useState("98%");
+  // Stats. The key names are historical: the public About page prints these four values above
+  // the captions "Students per class", "Qualified teachers", "Aligned curriculum" and "Welcoming
+  // ages from". Defaults are the public page's own, so a first Save does not publish
+  // "10,000+ Students per class".
+  const [statsStudents, setStatsStudents] = useState("≤12");
+  const [statsTeachers, setStatsTeachers] = useState("100%");
+  const [statsCenters, setStatsCenters] = useState("Cambridge");
+  const [statsSatisfaction, setStatsSatisfaction] = useState("2.5+");
 
   useEffect(() => {
     fetchContent();
@@ -202,19 +205,19 @@ export default function AboutContentPage() {
           <h2 className="text-lg font-bold text-gray-900 mb-4">📊 Statistics</h2>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Students</label>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Students per class</label>
               <input type="text" value={statsStudents} onChange={(e) => setStatsStudents(e.target.value)} className="w-full px-4 py-2 border border-gray-300 rounded-lg" />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Teachers</label>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Qualified teachers</label>
               <input type="text" value={statsTeachers} onChange={(e) => setStatsTeachers(e.target.value)} className="w-full px-4 py-2 border border-gray-300 rounded-lg" />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Centers</label>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Aligned curriculum</label>
               <input type="text" value={statsCenters} onChange={(e) => setStatsCenters(e.target.value)} className="w-full px-4 py-2 border border-gray-300 rounded-lg" />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Satisfaction</label>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Welcoming ages from</label>
               <input type="text" value={statsSatisfaction} onChange={(e) => setStatsSatisfaction(e.target.value)} className="w-full px-4 py-2 border border-gray-300 rounded-lg" />
             </div>
           </div>

@@ -9,27 +9,30 @@ export default function HomeContentPage() {
   const [isSaving, setIsSaving] = useState(false);
   const [activeTab, setActiveTab] = useState<"EN" | "VI">("EN");
   
-  // Hero Section
-  const [heroTitleEN, setHeroTitleEN] = useState("Master English with LERA Academy");
-  const [heroTitleVI, setHeroTitleVI] = useState("Chinh Phục Tiếng Anh Cùng LERA Academy");
-  const [heroSubtitleEN, setHeroSubtitleEN] = useState("Vietnam's Leading English Education Center");
-  const [heroSubtitleVI, setHeroSubtitleVI] = useState("Trung Tâm Giáo Dục Tiếng Anh Hàng Đầu Việt Nam");
-  const [heroDescEN, setHeroDescEN] = useState("Join over 10,000+ students who have transformed their English skills with our innovative AI-powered learning platform and expert native teachers.");
-  const [heroDescVI, setHeroDescVI] = useState("Tham gia cùng hơn 10.000+ học viên đã cải thiện kỹ năng tiếng Anh với nền tảng học tập AI tiên tiến và giáo viên bản ngữ chuyên nghiệp.");
+  // Hero Section. Defaults mirror the fallbacks in app/page.tsx: Save writes every field, so a
+  // default that differs from the live page would be published the first time anyone saves.
+  const [heroTitleEN, setHeroTitleEN] = useState("Ready for Knowledge for the Future");
+  const [heroTitleVI, setHeroTitleVI] = useState("Sẵn Sàng Tri Thức Cho Tương Lai");
+  const [heroSubtitleEN, setHeroSubtitleEN] = useState("Where Excellence is the Standard");
+  const [heroSubtitleVI, setHeroSubtitleVI] = useState("Nơi Xuất Sắc Là Tiêu Chuẩn");
+  const [heroDescEN, setHeroDescEN] = useState("A premium English centre in Vietnam. International standards, native and Vietnamese teachers, and small classes that help every child grow with confidence.");
+  const [heroDescVI, setHeroDescVI] = useState("Trung tâm Anh ngữ cao cấp tại Việt Nam. Chuẩn quốc tế, giáo viên bản ngữ và Việt Nam, lớp học nhỏ giúp mỗi học viên tự tin tiến bộ.");
 
-  // Stats Section
-  const [stat1Value, setStat1Value] = useState("10,000+");
-  const [stat1LabelEN, setStat1LabelEN] = useState("Happy Students");
-  const [stat1LabelVI, setStat1LabelVI] = useState("Học viên hài lòng");
-  const [stat2Value, setStat2Value] = useState("50+");
-  const [stat2LabelEN, setStat2LabelEN] = useState("Expert Teachers");
-  const [stat2LabelVI, setStat2LabelVI] = useState("Giáo viên chuyên nghiệp");
-  const [stat3Value, setStat3Value] = useState("5");
-  const [stat3LabelEN, setStat3LabelEN] = useState("Learning Centers");
-  const [stat3LabelVI, setStat3LabelVI] = useState("Cơ sở học tập");
-  const [stat4Value, setStat4Value] = useState("98%");
-  const [stat4LabelEN, setStat4LabelEN] = useState("Success Rate");
-  const [stat4LabelVI, setStat4LabelVI] = useState("Tỷ lệ thành công");
+  // Stats Section (same rule: these are the homepage's own fallback tiles)
+  const [stat1Value, setStat1Value] = useState("≤12");
+  const [stat1LabelEN, setStat1LabelEN] = useState("Max class size");
+  const [stat1LabelVI, setStat1LabelVI] = useState("Sĩ số tối đa");
+  const [stat2Value, setStat2Value] = useState("100%");
+  const [stat2LabelEN, setStat2LabelEN] = useState("Qualified teachers");
+  const [stat2LabelVI, setStat2LabelVI] = useState("Giáo viên đạt chuẩn");
+  const [stat3Value, setStat3Value] = useState("Cambridge");
+  const [stat3LabelEN, setStat3LabelEN] = useState("Curriculum");
+  const [stat3LabelVI, setStat3LabelVI] = useState("Giáo trình");
+  const [stat4Value, setStat4Value] = useState("2.5+");
+  const [stat4LabelEN, setStat4LabelEN] = useState("Ages from");
+  const [stat4LabelVI, setStat4LabelVI] = useState("Độ tuổi từ");
+  const [statsCount, setStatsCount] = useState(4);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   // CTA Section
   const [ctaTitleEN, setCtaTitleEN] = useState("Ready to Start Your English Journey?");
@@ -84,35 +87,48 @@ export default function HomeContentPage() {
 
   const fetchContent = async () => {
     try {
-      const data = await apiFetch("/api/cms-settings/map/homepage").catch(() => ({}));
+      const data = await apiFetch("/api/cms-settings/map/homepage").catch(() => null);
+      // The homepage takes the hero title/subtitle from website-settings first (getContent in
+      // app/page.tsx) and only then from the CMS, so that is the value actually on screen.
+      const site = await apiFetch("/api/website-settings").catch(() => null);
+      // Save writes every field, so after a failed load it would overwrite the live homepage
+      // (including the featured-posts list) with this form's defaults.
+      if (!data || !site) setLoadFailed(true);
+      if (site?.hero_title_en) setHeroTitleEN(site.hero_title_en);
+      if (site?.hero_title_vi) setHeroTitleVI(site.hero_title_vi);
+      if (site?.hero_subtitle_en) setHeroSubtitleEN(site.hero_subtitle_en);
+      if (site?.hero_subtitle_vi) setHeroSubtitleVI(site.hero_subtitle_vi);
       if (data && Object.keys(data).length > 0) {
         // Hero
-        if (data.hero_title_en) setHeroTitleEN(data.hero_title_en);
-        if (data.hero_title_vi) setHeroTitleVI(data.hero_title_vi);
-        if (data.hero_subtitle_en) setHeroSubtitleEN(data.hero_subtitle_en);
-        if (data.hero_subtitle_vi) setHeroSubtitleVI(data.hero_subtitle_vi);
+        if (!site?.hero_title_en && data.hero_title_en) setHeroTitleEN(data.hero_title_en);
+        if (!site?.hero_title_vi && data.hero_title_vi) setHeroTitleVI(data.hero_title_vi);
+        if (!site?.hero_subtitle_en && data.hero_subtitle_en) setHeroSubtitleEN(data.hero_subtitle_en);
+        if (!site?.hero_subtitle_vi && data.hero_subtitle_vi) setHeroSubtitleVI(data.hero_subtitle_vi);
         if (data.hero_description_en) setHeroDescEN(data.hero_description_en);
         if (data.hero_description_vi) setHeroDescVI(data.hero_description_vi);
         
-        // Stats
-        if (data.stat1_value) setStat1Value(data.stat1_value);
-        if (data.stat1_label_en) setStat1LabelEN(data.stat1_label_en);
-        if (data.stat1_label_vi) setStat1LabelVI(data.stat1_label_vi);
-        if (data.stat2_value) setStat2Value(data.stat2_value);
-        if (data.stat2_label_en) setStat2LabelEN(data.stat2_label_en);
-        if (data.stat2_label_vi) setStat2LabelVI(data.stat2_label_vi);
-        if (data.stat3_value) setStat3Value(data.stat3_value);
-        if (data.stat3_label_en) setStat3LabelEN(data.stat3_label_en);
-        if (data.stat3_label_vi) setStat3LabelVI(data.stat3_label_vi);
-        if (data.stat4_value) setStat4Value(data.stat4_value);
-        if (data.stat4_label_en) setStat4LabelEN(data.stat4_label_en);
-        if (data.stat4_label_vi) setStat4LabelVI(data.stat4_label_vi);
+        // Stats — the homepage reads stat_0…stat_3 (zero-based, underscore). This editor used to
+        // write stat1…stat4, which nothing reads; those are still loaded as a fallback.
+        if (data.stats_count) setStatsCount(parseInt(data.stats_count) || 4);
+        if (data.stat_0_value || data.stat1_value) setStat1Value(data.stat_0_value || data.stat1_value);
+        if (data.stat_0_label_en || data.stat1_label_en) setStat1LabelEN(data.stat_0_label_en || data.stat1_label_en);
+        if (data.stat_0_label_vi || data.stat1_label_vi) setStat1LabelVI(data.stat_0_label_vi || data.stat1_label_vi);
+        if (data.stat_1_value || data.stat2_value) setStat2Value(data.stat_1_value || data.stat2_value);
+        if (data.stat_1_label_en || data.stat2_label_en) setStat2LabelEN(data.stat_1_label_en || data.stat2_label_en);
+        if (data.stat_1_label_vi || data.stat2_label_vi) setStat2LabelVI(data.stat_1_label_vi || data.stat2_label_vi);
+        if (data.stat_2_value || data.stat3_value) setStat3Value(data.stat_2_value || data.stat3_value);
+        if (data.stat_2_label_en || data.stat3_label_en) setStat3LabelEN(data.stat_2_label_en || data.stat3_label_en);
+        if (data.stat_2_label_vi || data.stat3_label_vi) setStat3LabelVI(data.stat_2_label_vi || data.stat3_label_vi);
+        if (data.stat_3_value || data.stat4_value) setStat4Value(data.stat_3_value || data.stat4_value);
+        if (data.stat_3_label_en || data.stat4_label_en) setStat4LabelEN(data.stat_3_label_en || data.stat4_label_en);
+        if (data.stat_3_label_vi || data.stat4_label_vi) setStat4LabelVI(data.stat_3_label_vi || data.stat4_label_vi);
         
         // CTA
         if (data.cta_title_en) setCtaTitleEN(data.cta_title_en);
         if (data.cta_title_vi) setCtaTitleVI(data.cta_title_vi);
-        if (data.cta_description_en) setCtaDescEN(data.cta_description_en);
-        if (data.cta_description_vi) setCtaDescVI(data.cta_description_vi);
+        // The homepage reads cta_desc_*; cta_description_* is this editor's old, unread key.
+        if (data.cta_desc_en || data.cta_description_en) setCtaDescEN(data.cta_desc_en || data.cta_description_en);
+        if (data.cta_desc_vi || data.cta_description_vi) setCtaDescVI(data.cta_desc_vi || data.cta_description_vi);
 
         // Facebook / Social Feed
         if (data.facebook_page_url_en) setFacebookPageUrl(data.facebook_page_url_en);
@@ -141,6 +157,7 @@ export default function HomeContentPage() {
   };
 
   const handleSave = async () => {
+    if (loadFailed) return;
     setIsSaving(true);
     try {
       const settings = [
@@ -152,23 +169,25 @@ export default function HomeContentPage() {
         { settingKey: "hero_description_en", settingValue: heroDescEN, category: "homepage" },
         { settingKey: "hero_description_vi", settingValue: heroDescVI, category: "homepage" },
         // Stats
-        { settingKey: "stat1_value", settingValue: stat1Value, category: "homepage" },
-        { settingKey: "stat1_label_en", settingValue: stat1LabelEN, category: "homepage" },
-        { settingKey: "stat1_label_vi", settingValue: stat1LabelVI, category: "homepage" },
-        { settingKey: "stat2_value", settingValue: stat2Value, category: "homepage" },
-        { settingKey: "stat2_label_en", settingValue: stat2LabelEN, category: "homepage" },
-        { settingKey: "stat2_label_vi", settingValue: stat2LabelVI, category: "homepage" },
-        { settingKey: "stat3_value", settingValue: stat3Value, category: "homepage" },
-        { settingKey: "stat3_label_en", settingValue: stat3LabelEN, category: "homepage" },
-        { settingKey: "stat3_label_vi", settingValue: stat3LabelVI, category: "homepage" },
-        { settingKey: "stat4_value", settingValue: stat4Value, category: "homepage" },
-        { settingKey: "stat4_label_en", settingValue: stat4LabelEN, category: "homepage" },
-        { settingKey: "stat4_label_vi", settingValue: stat4LabelVI, category: "homepage" },
+        { settingKey: "stat_0_value", settingValue: stat1Value, category: "homepage" },
+        { settingKey: "stat_0_label_en", settingValue: stat1LabelEN, category: "homepage" },
+        { settingKey: "stat_0_label_vi", settingValue: stat1LabelVI, category: "homepage" },
+        { settingKey: "stat_1_value", settingValue: stat2Value, category: "homepage" },
+        { settingKey: "stat_1_label_en", settingValue: stat2LabelEN, category: "homepage" },
+        { settingKey: "stat_1_label_vi", settingValue: stat2LabelVI, category: "homepage" },
+        { settingKey: "stat_2_value", settingValue: stat3Value, category: "homepage" },
+        { settingKey: "stat_2_label_en", settingValue: stat3LabelEN, category: "homepage" },
+        { settingKey: "stat_2_label_vi", settingValue: stat3LabelVI, category: "homepage" },
+        { settingKey: "stat_3_value", settingValue: stat4Value, category: "homepage" },
+        { settingKey: "stat_3_label_en", settingValue: stat4LabelEN, category: "homepage" },
+        { settingKey: "stat_3_label_vi", settingValue: stat4LabelVI, category: "homepage" },
+        // Never shrink a count the Super Admin editor set above 4; never hide one of these four.
+        { settingKey: "stats_count", settingValue: String(Math.max(4, statsCount)), category: "homepage" },
         // CTA
         { settingKey: "cta_title_en", settingValue: ctaTitleEN, category: "homepage" },
         { settingKey: "cta_title_vi", settingValue: ctaTitleVI, category: "homepage" },
-        { settingKey: "cta_description_en", settingValue: ctaDescEN, category: "homepage" },
-        { settingKey: "cta_description_vi", settingValue: ctaDescVI, category: "homepage" },
+        { settingKey: "cta_desc_en", settingValue: ctaDescEN, category: "homepage" },
+        { settingKey: "cta_desc_vi", settingValue: ctaDescVI, category: "homepage" },
         // Facebook / Social Feed (URL written to both _en and _vi — getContent appends the suffix)
         { settingKey: "facebook_page_url_en", settingValue: facebookPageUrl, category: "homepage" },
         { settingKey: "facebook_page_url_vi", settingValue: facebookPageUrl, category: "homepage" },
@@ -188,6 +207,18 @@ export default function HomeContentPage() {
       await apiFetch("/api/cms-settings/batch", {
         method: "POST",
         body: JSON.stringify(settings)
+      });
+
+      // A website-setting of the same name overrides the CMS hero title/subtitle on the homepage,
+      // so without this an edit here saved fine and never showed.
+      await apiFetch("/api/website-settings/bulk", {
+        method: "PUT",
+        body: JSON.stringify({
+          hero_title_en: heroTitleEN,
+          hero_title_vi: heroTitleVI,
+          hero_subtitle_en: heroSubtitleEN,
+          hero_subtitle_vi: heroSubtitleVI,
+        })
       });
 
       alert("Home page saved successfully!");
@@ -220,6 +251,9 @@ export default function HomeContentPage() {
               <div>
                 <h1 className="text-xl font-bold text-gray-900">Home Page</h1>
                 <p className="text-sm text-gray-500">Edit homepage content</p>
+                {loadFailed && (
+                  <p className="text-sm text-red-600">Could not load the saved content — reload before saving.</p>
+                )}
               </div>
             </div>
             <div className="flex items-center gap-3">
@@ -228,7 +262,8 @@ export default function HomeContentPage() {
               </a>
               <button
                 onClick={handleSave}
-                disabled={isSaving}
+                disabled={isSaving || loadFailed}
+                title={loadFailed ? "The saved homepage content could not be loaded. Reload the page before saving." : undefined}
                 className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-400"
               >
                 {isSaving ? "Saving..." : "💾 Save Changes"}

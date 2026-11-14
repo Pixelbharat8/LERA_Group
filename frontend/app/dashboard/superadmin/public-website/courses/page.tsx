@@ -265,6 +265,11 @@ export default function CoursesEditor() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<"all" | "kids" | "teens" | "adults">("all");
+  const [newCourse, setNewCourse] = useState<{
+    name: string; nameVi: string; code: string; codeEdited: boolean; category: string; ageFrom: string; ageTo: string;
+  } | null>(null);
+  const [addingCourse, setAddingCourse] = useState(false);
+  const [addError, setAddError] = useState("");
 
   useEffect(() => {
     fetchCourses();
@@ -346,32 +351,57 @@ export default function CoursesEditor() {
     }
   };
 
+  // "Add course" used to POST a placeholder straight away (code course-<timestamp>, name
+  // "New Course", category "kids", an invented price), which went live as a visible course and
+  // sat outside the category the public pages filter on. Collect the real details first.
+  const openAddCourse = () => {
+    // Default to whatever category the existing courses use, so the new one is listed with them.
+    const counts: Record<string, number> = {};
+    courses.forEach((c: any) => { if (c.category) counts[c.category] = (counts[c.category] || 0) + 1; });
+    const category = Object.keys(counts).sort((x, y) => counts[y] - counts[x])[0] || "ENGLISH";
+    setAddError("");
+    setNewCourse({ name: "", nameVi: "", code: "", codeEdited: false, category, ageFrom: "", ageTo: "" });
+  };
+
   const handleAddCourse = async () => {
-    const newCourse = {
-      code: `course-${Date.now()}`,
-      name: "New Course",
-      nameVi: "Khóa Học Mới",
-      description: "Course description",
-      descriptionVi: "Mô tả khóa học",
-      ageFrom: 5,
-      ageTo: 10,
-      imageUrl: "https://images.unsplash.com/photo-1503454537195-1dcabb73ffb9?w=400&h=300&fit=crop",
-      color: "#3b82f6",
-      category: "kids",
-      isFeatured: false,
-      isActive: true,
-      price: 2500000,
-      displayOrder: courses.length
-    };
-    
+    if (!newCourse) return;
+    const name = newCourse.name.trim();
+    const code = newCourse.code.trim();
+    const ageFrom = newCourse.ageFrom === "" ? null : Number(newCourse.ageFrom);
+    const ageTo = newCourse.ageTo === "" ? null : Number(newCourse.ageTo);
+    if (!name || !code) { setAddError("Name and code are required."); return; }
+    if (courses.some((c: any) => String(c.code || "").toLowerCase() === code.toLowerCase())) {
+      setAddError(`A course with code "${code}" already exists.`);
+      return;
+    }
+    if ((ageFrom !== null && !(ageFrom >= 0)) || (ageTo !== null && !(ageTo >= 0)) || (ageFrom !== null && ageTo !== null && ageTo < ageFrom)) {
+      setAddError("Enter a valid age range.");
+      return;
+    }
+
+    setAddingCourse(true);
+    setAddError("");
     try {
       await apiFetch("/api/courses", {
         method: "POST",
-        body: JSON.stringify(newCourse)
+        body: JSON.stringify({
+          code,
+          name,
+          nameVi: newCourse.nameVi.trim() || null,
+          category: newCourse.category.trim() || null,
+          ageFrom,
+          ageTo,
+          isFeatured: false,
+          isActive: true,
+          displayOrder: courses.length
+        })
       });
+      setNewCourse(null);
       await fetchCourses();
     } catch (err: any) {
-      setError(err.message);
+      setAddError(err.message || "Could not create the course.");
+    } finally {
+      setAddingCourse(false);
     }
   };
 
@@ -419,7 +449,7 @@ export default function CoursesEditor() {
         </div>
         <div className="flex items-center gap-3">
           <button 
-            onClick={handleAddCourse}
+            onClick={openAddCourse}
             className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors flex items-center gap-2"
           >
             ➕ Add Course
@@ -604,6 +634,103 @@ export default function CoursesEditor() {
           </div>
         ))}
       </div>
+
+      {/* Add course form */}
+      {newCourse && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={() => !addingCourse && setNewCourse(null)}>
+          <div className="bg-white rounded-xl max-w-lg w-full p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
+            <h3 className="font-bold text-lg text-gray-900">Add Course</h3>
+            {addError && (
+              <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-lg text-sm">{addError}</div>
+            )}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Name (English) *</label>
+              <input
+                type="text"
+                autoFocus
+                value={newCourse.name}
+                onChange={(e) => {
+                  const name = e.target.value;
+                  setNewCourse({
+                    ...newCourse,
+                    name,
+                    // Suggest a code from the name until the user types their own.
+                    code: newCourse.codeEdited ? newCourse.code : name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, ""),
+                  });
+                }}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Name (Vietnamese)</label>
+              <input
+                type="text"
+                value={newCourse.nameVi}
+                onChange={(e) => setNewCourse({ ...newCourse, nameVi: e.target.value })}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Code *</label>
+                <input
+                  type="text"
+                  value={newCourse.code}
+                  onChange={(e) => setNewCourse({ ...newCourse, code: e.target.value, codeEdited: true })}
+                  placeholder="e.g. STARTERS"
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Category</label>
+                <input
+                  type="text"
+                  value={newCourse.category}
+                  onChange={(e) => setNewCourse({ ...newCourse, category: e.target.value })}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Age from</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={newCourse.ageFrom}
+                  onChange={(e) => setNewCourse({ ...newCourse, ageFrom: e.target.value })}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Age to</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={newCourse.ageTo}
+                  onChange={(e) => setNewCourse({ ...newCourse, ageTo: e.target.value })}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                />
+              </div>
+            </div>
+            <p className="text-xs text-gray-500">Description, image and price can be filled in on the course card after it is created.</p>
+            <div className="flex justify-end gap-3 pt-2">
+              <button
+                onClick={() => setNewCourse(null)}
+                disabled={addingCourse}
+                className="px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleAddCourse}
+                disabled={addingCourse || !newCourse.name.trim() || !newCourse.code.trim()}
+                className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50"
+              >
+                {addingCourse ? "Creating..." : "Create Course"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
