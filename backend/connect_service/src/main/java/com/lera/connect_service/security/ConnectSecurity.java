@@ -267,6 +267,26 @@ public final class ConnectSecurity {
         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Cannot query another user's messages");
     }
 
+    /**
+     * SENDING a direct message (POST /api/messages). {@link #effectiveNotificationUserId} is a
+     * READ-scoping guard (whose inbox may I list) and must not be used here: it 403s whenever the
+     * recipient is not the caller, which made it impossible for staff to message anyone.
+     * Any staff role (everyone except STUDENT / PARENT / GUEST) may send to another user;
+     * non-staff may only write to themselves, as before.
+     */
+    public static UUID assertCanSendMessage(AuthUser user, UUID recipientId) {
+        UUID self = requireUserId(user);
+        if (recipientId == null || self.equals(recipientId)) {
+            return self;
+        }
+        String role = safeRole(user);
+        if (isOrgWide(user)
+                || (!role.isEmpty() && !Set.of("STUDENT", "PARENT", "GUEST").contains(role))) {
+            return recipientId;
+        }
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "A staff role is required to message another user");
+    }
+
     public static UUID effectiveGroupUserId(AuthUser user, UUID requestedUserId) {
         UUID self = requireUserId(user);
         if (requestedUserId == null) {

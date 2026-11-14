@@ -29,12 +29,22 @@ public class DepartmentController {
      */
     @GetMapping
     public ResponseEntity<List<Department>> getAllDepartments(
-            @RequestParam(required = false) String status
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) UUID centerId
     ) {
-        log.info("GET /api/departments - status: {}", status);
+        log.info("GET /api/departments - status: {}, centerId: {}", status, centerId);
         
         List<Department> departments;
-        if ("ACTIVE".equalsIgnoreCase(status)) {
+        if (centerId != null) {
+            // Optional centre filter (the departments screen sends ?centerId= for centre-scoped
+            // staff). Previously undeclared, so it was silently ignored.
+            departments = departmentService.getDepartmentsByCenter(centerId);
+            if ("ACTIVE".equalsIgnoreCase(status)) {
+                departments = departments.stream()
+                        .filter(d -> "ACTIVE".equalsIgnoreCase(d.getStatus()))
+                        .toList();
+            }
+        } else if ("ACTIVE".equalsIgnoreCase(status)) {
             departments = departmentService.getAllActiveDepartments();
         } else {
             departments = departmentService.getAllDepartments();

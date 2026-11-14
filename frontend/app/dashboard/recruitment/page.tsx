@@ -26,6 +26,9 @@ export default function RecruitmentPage() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [selected, setSelected] = useState<Job | null>(null);
   const [apps, setApps] = useState<Application[]>([]);
+  // "denied" = the applicant list is HR-only (403); "error" = it failed for another reason.
+  // Both used to be swallowed and shown as "0 applicant(s)".
+  const [appsState, setAppsState] = useState<"ok" | "denied" | "error">("ok");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showJob, setShowJob] = useState(false);
@@ -48,8 +51,14 @@ export default function RecruitmentPage() {
 
   async function selectJob(j: Job) {
     setSelected(j);
-    try { const a = await apiFetch(`/api/job-openings/${j.id}/applications`).catch(() => []); setApps(Array.isArray(a) ? a : []); }
-    catch { setApps([]); }
+    try {
+      const a = await apiFetch(`/api/job-openings/${j.id}/applications`, {}, { silent: true });
+      setApps(Array.isArray(a) ? a : []);
+      setAppsState("ok");
+    } catch (e: any) {
+      setApps([]);
+      setAppsState(e?.status === 403 ? "denied" : "error");
+    }
   }
 
   async function createJob() {
@@ -124,11 +133,21 @@ export default function RecruitmentPage() {
                 <div className="flex items-center justify-between mb-4">
                   <div>
                     <h2 className="text-lg font-semibold text-gray-900">{selected.title}</h2>
-                    <p className="text-sm text-gray-500">{apps.length} applicant(s)</p>
+                    {appsState === "ok" && <p className="text-sm text-gray-500">{apps.length} applicant(s)</p>}
                   </div>
-                  <button onClick={() => setShowApp(true)} className="text-sm px-3 py-1.5 bg-green-600 text-white rounded-lg hover:bg-green-700">➕ Add applicant</button>
+                  {appsState === "ok" && (
+                    <button onClick={() => setShowApp(true)} className="text-sm px-3 py-1.5 bg-green-600 text-white rounded-lg hover:bg-green-700">➕ Add applicant</button>
+                  )}
                 </div>
-                {apps.length === 0 ? (
+                {appsState === "denied" ? (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                    You do not have access to the applicant list. Applicants are visible to HR and management only.
+                  </p>
+                ) : appsState === "error" ? (
+                  <p className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                    The applicant list could not be loaded. Please try again.
+                  </p>
+                ) : apps.length === 0 ? (
                   <p className="text-gray-500">No applicants yet.</p>
                 ) : (
                   <div className="space-y-3">

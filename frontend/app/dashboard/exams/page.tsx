@@ -27,7 +27,12 @@ export default function ExamsPage() {
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [editingExam, setEditingExam] = useState<Exam | null>(null);
-  const [formData, setFormData] = useState({ name: "", examDate: "", maxScore: 100, passingScore: 50, durationMinutes: 60 });
+  const EMPTY_FORM = { name: "", classId: "", examDate: "", maxScore: 100, passingScore: 50, durationMinutes: 60 };
+  const [formData, setFormData] = useState({ ...EMPTY_FORM });
+  // The exam list for a centre-scoped role only contains exams attached to a class in that
+  // centre, so an exam created without a class vanished the moment it was saved. Those roles
+  // must pick a class; org-wide roles may leave it empty.
+  const [classes, setClasses] = useState<{ id: string; name?: string }[]>([]);
 
   useEffect(() => {
     if (!userLoading) {
@@ -37,9 +42,12 @@ export default function ExamsPage() {
 
   const fetchExams = async () => {
     try {
-      const url = buildCenterFilterUrl("/api/exams", shouldFilterByCenter ? userCenterId : null);
+      const center = shouldFilterByCenter ? userCenterId : null;
+      const url = buildCenterFilterUrl("/api/exams?size=1000", center);
       const data = await apiFetch(url);
       setExams(Array.isArray(data) ? data : []);
+      const cls = await apiFetch(buildCenterFilterUrl("/api/classes", center), {}, { silent: true }).catch(() => []);
+      setClasses(Array.isArray(cls) ? cls : (cls?.content ?? []));
     } catch (err) {
       console.error("Error fetching exams:", err);
       setExams([]);
@@ -52,6 +60,7 @@ export default function ExamsPage() {
     setEditingExam(exam);
     setFormData({
       name: exam.name || "",
+      classId: exam.classId || "",
       examDate: exam.examDate || "",
       maxScore: exam.maxScore || 100,
       passingScore: exam.passingScore || 50,
@@ -75,23 +84,29 @@ export default function ExamsPage() {
     e.preventDefault();
     try {
       if (editingExam) {
+        // The class of an existing exam is not editable (the update endpoint does not change it).
+        const { classId: _classId, ...editable } = formData;
         await apiFetch(`/api/exams/${editingExam.id}`, {
           method: "PUT",
-          body: JSON.stringify(formData),
+          body: JSON.stringify(editable),
         });
       } else {
+        if (shouldFilterByCenter && !formData.classId) {
+          alert("Please choose the class this exam is for");
+          return;
+        }
         await apiFetch("/api/exams", {
           method: "POST",
-          body: JSON.stringify(formData),
+          body: JSON.stringify({ ...formData, classId: formData.classId || null }),
         });
       }
       setShowModal(false);
       setEditingExam(null);
-      setFormData({ name: "", examDate: "", maxScore: 100, passingScore: 50, durationMinutes: 60 });
+      setFormData({ ...EMPTY_FORM });
       fetchExams();
-    } catch (err) {
+    } catch (err: any) {
       console.error("Error saving exam:", err);
-      alert("Failed to save exam");
+      alert(err?.message || "Failed to save exam");
     }
   };
 
@@ -120,7 +135,7 @@ export default function ExamsPage() {
           <h1 className="text-3xl font-bold text-gray-900">📝 {t("examsDashboard")}</h1>
           <p className="text-gray-500">{t("examOverview")}</p>
         </div>
-        <button className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors" onClick={() => { setEditingExam(null); setFormData({ name: "", examDate: "", maxScore: 100, passingScore: 50, durationMinutes: 60 }); setShowModal(true); }}>
+        <button className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors" onClick={() => { setEditingExam(null); setFormData({ ...EMPTY_FORM }); setShowModal(true); }}>
           ➕ {t("createExam")}
         </button>
       </div>
@@ -216,6 +231,20 @@ export default function ExamsPage() {
                 <label className="block text-sm font-medium text-gray-700 mb-1">Exam Name *</label>
                 <input type="text" required value={formData.name} onChange={(e) => setFormData({ ...formData, name: e.target.value })} className="w-full border rounded-lg px-3 py-2" />
               </div>
+              {!editingExam && (
+                <div className="mb-4">
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Class{shouldFilterByCenter ? " *" : ""}</label>
+                  <select
+                    required={shouldFilterByCenter}
+                    value={formData.classId}
+                    onChange={(e) => setFormData({ ...formData, classId: e.target.value })}
+                    className="w-full border rounded-lg px-3 py-2"
+                  >
+                    <option value="">{shouldFilterByCenter ? "Select a class" : "No class"}</option>
+                    {classes.map((c) => <option key={c.id} value={c.id}>{c.name || c.id}</option>)}
+                  </select>
+                </div>
+              )}
               <div className="mb-4">
                 <label className="block text-sm font-medium text-gray-700 mb-1">Exam Date *</label>
                 <input type="date" required value={formData.examDate} onChange={(e) => setFormData({ ...formData, examDate: e.target.value })} className="w-full border rounded-lg px-3 py-2" />

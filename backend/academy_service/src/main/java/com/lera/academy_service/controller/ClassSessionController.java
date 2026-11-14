@@ -124,11 +124,19 @@ public class ClassSessionController {
             }
             ClassSession saved = classSessionRepository.save(session);
             try {
+                // substituteTeacherId is a teachers.id; notifications are addressed by users.id.
+                // Sending the teacher id meant the cover teacher never saw the notification.
+                List<UUID> subUserIds = jdbcTemplate.query(
+                        "SELECT user_id FROM teachers WHERE id = ? AND user_id IS NOT NULL",
+                        (rs, i) -> rs.getObject("user_id", UUID.class), subId);
+                if (subUserIds.isEmpty()) {
+                    return ResponseEntity.ok(saved);   // no login linked to this teacher — nobody to notify
+                }
                 // Generic type on purpose — see HomeworkReminderScheduler: TASK_ASSIGNED discards
                 // `message`, which is where the cover details actually are.
                 notificationClient.triggerNotification(java.util.Map.of(
                         "notificationType", "SUBSTITUTE_ASSIGNED",
-                        "userId", subId,
+                        "userId", subUserIds.get(0),
                         "title", "Substitute teaching assignment",
                         "message", "You've been asked to cover \"" + saved.getTopic() + "\" on "
                                 + saved.getSessionDate() + (reason != null && !reason.isBlank() ? " — " + reason : ""),

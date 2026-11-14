@@ -46,7 +46,8 @@ export default function SelfServicePortal() {
       setLeaveRequests(Array.isArray(reqs) ? reqs : []);
       setLeaveBalance(bal);
       setAttendance(att);
-      setNews(Array.isArray(broadcasts) ? broadcasts : []);
+      // recordOnly rows are a centre manager's send-history for parent broadcasts, not staff news.
+      setNews(Array.isArray(broadcasts) ? broadcasts.filter((x: any) => !x?.recordOnly) : []);
     } catch (e: any) {
       setError(e?.message || "Failed to load your data");
     } finally {
@@ -149,7 +150,23 @@ export default function SelfServicePortal() {
         : [];
     } catch { return []; }
   };
-  const sumItems = (items: { amount: number }[]) => items.reduce((s, i) => s + (Number(i.amount) || 0), 0);
+  // Payslip totals exactly as payroll_service computes them (PayrollRecord.calculateTotalAmount):
+  //   gross = base + teaching + bonus + overtime;  net = totalAmount = max(0, gross − deductions).
+  // Net is the backend's stored totalAmount, never re-derived here. The itemised earnings /
+  // deduction lines are NOT part of that total, so they are shown for reference only — the
+  // page used to add them in (and leave overtime out), printing a net that payroll never paid.
+  const payslipTotals = (p: any) => {
+    const hours = Number(p.teachingHours) || 0;
+    const rate = Number(p.hourlyRate) || 0;
+    const teaching = p.teachingAmount != null ? Number(p.teachingAmount) || 0 : hours * rate;
+    const bonus = Number(p.bonus) || 0;
+    const overtime = Number(p.overtime) || 0;
+    const deductions = Number(p.deductions) || 0;
+    const gross = (Number(p.baseSalary) || 0) + teaching + bonus + overtime;
+    const net = p.totalAmount != null ? Number(p.totalAmount) : Math.max(0, gross - deductions);
+    return { hours, rate, teaching, bonus, overtime, deductions, gross, net };
+  };
+  const ITEMS_NOTE = "Itemised lines (for reference — not added to the totals above)";
 
   // Open a clean, printable payslip in a new window (browser print = save-as-PDF).
   function printPayslip(p: any) {
@@ -158,22 +175,20 @@ export default function SelfServicePortal() {
     const esc = (s: any) => String(s).replace(/[&<>"]/g, (c) => (({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" } as any)[c]));
     // Part-time / hourly staff are paid hourlyRate × hours; this is the teachingAmount the
     // backend computes. Include it in the gross so the payslip reconciles to net pay.
-    const hours = Number(p.teachingHours) || 0;
-    const rate = Number(p.hourlyRate) || 0;
-    const teachingAmount = Number(p.teachingAmount) || (hours * rate);
+    const { hours, rate, teaching: teachingAmount, bonus: bonusNum, overtime, deductions: dedNum, gross, net } = payslipTotals(p);
     const hourlyRow = (hours > 0 || teachingAmount > 0)
       ? `<tr><td>Hourly pay (${hours} hrs × ${fmt(rate)})</td><td class="r">${fmt(teachingAmount)}</td></tr>`
       : "";
-    const bonusNum = Number(p.bonus) || 0;
-    const dedNum = Number(p.deductions) || 0;
     const earn = parseItems(p.earnings);
     const ded = parseItems(p.deductionItems);
     const bonusRow = bonusNum > 0 ? `<tr><td>Bonus</td><td class="r">${fmt(bonusNum)}</td></tr>` : "";
+    const overtimeRow = overtime > 0 ? `<tr><td>Overtime</td><td class="r">${fmt(overtime)}</td></tr>` : "";
     const earnRows = earn.map((i) => `<tr><td>${esc(i.label)}</td><td class="r">${fmt(i.amount)}</td></tr>`).join("");
     const dedLumpRow = dedNum > 0 ? `<tr><td>Deductions</td><td class="r">- ${fmt(dedNum)}</td></tr>` : "";
     const dedRows = ded.map((i) => `<tr><td>${esc(i.label)}</td><td class="r">- ${fmt(i.amount)}</td></tr>`).join("");
-    const gross = (Number(p.baseSalary) || 0) + teachingAmount + bonusNum + sumItems(earn);
-    const net = gross - dedNum - sumItems(ded);
+    const itemsBlock = (earn.length || ded.length)
+      ? `<p class="muted" style="margin-top:24px">${ITEMS_NOTE}</p><table style="margin-top:4px">${earnRows}${dedRows}</table>`
+      : "";
     const w = window.open("", "_blank", "width=720,height=900");
     if (!w) return;
     w.document.write(`<!doctype html><html><head><title>Payslip ${esc(p.payPeriodStart || "")}</title>
@@ -188,12 +203,12 @@ export default function SelfServicePortal() {
         <tr><td>Base salary</td><td class="r">${fmt(p.baseSalary)}</td></tr>
         ${hourlyRow}
         ${bonusRow}
-        ${earnRows}
+        ${overtimeRow}
         <tr><td><b>Gross</b></td><td class="r"><b>${fmt(gross)}</b></td></tr>
         ${dedLumpRow}
-        ${dedRows}
         <tr class="net"><td>Net pay</td><td class="r">${fmt(net)}</td></tr>
       </table>
+      ${itemsBlock}
       <p class="muted" style="margin-top:24px">Generated ${new Date().toLocaleString()}</p>
       <script>window.onload=function(){window.print();}</script></body></html>`);
     w.document.close();
@@ -460,15 +475,9 @@ export default function SelfServicePortal() {
               </div>
               {(() => {
                 const cur = viewPayslip.currency;
-                const hours = Number(viewPayslip.teachingHours) || 0;
-                const rate = Number(viewPayslip.hourlyRate) || 0;
-                const teaching = Number(viewPayslip.teachingAmount) || hours * rate;
-                const bonusNum = Number(viewPayslip.bonus) || 0;
-                const dedNum = Number(viewPayslip.deductions) || 0;
+                const { hours, rate, teaching, bonus: bonusNum, overtime, deductions: dedNum, gross, net } = payslipTotals(viewPayslip);
                 const earn = parseItems(viewPayslip.earnings);
                 const ded = parseItems(viewPayslip.deductionItems);
-                const gross = (Number(viewPayslip.baseSalary) || 0) + teaching + bonusNum + sumItems(earn);
-                const net = gross - dedNum - sumItems(ded);
                 return (
                   <div className="divide-y">
                     <div className="flex justify-between py-2 text-sm"><span className="text-gray-500">Base salary</span><span>{money(viewPayslip.baseSalary, cur)}</span></div>
@@ -479,15 +488,21 @@ export default function SelfServicePortal() {
                       </div>
                     )}
                     {bonusNum > 0 && <div className="flex justify-between py-2 text-sm"><span className="text-gray-500">Bonus</span><span>{money(bonusNum, cur)}</span></div>}
-                    {earn.map((i, idx) => (
-                      <div key={`e${idx}`} className="flex justify-between py-2 text-sm"><span className="text-gray-500">{i.label}</span><span>{money(i.amount, cur)}</span></div>
-                    ))}
+                    {overtime > 0 && <div className="flex justify-between py-2 text-sm"><span className="text-gray-500">Overtime</span><span>{money(overtime, cur)}</span></div>}
                     <div className="flex justify-between py-2 text-sm font-semibold"><span className="text-gray-600">Gross</span><span>{money(gross, cur)}</span></div>
                     {dedNum > 0 && <div className="flex justify-between py-2 text-sm"><span className="text-gray-500">Deductions</span><span className="text-red-600">- {money(dedNum, cur)}</span></div>}
-                    {ded.map((i, idx) => (
-                      <div key={`d${idx}`} className="flex justify-between py-2 text-sm"><span className="text-gray-500">{i.label}</span><span className="text-red-600">- {money(i.amount, cur)}</span></div>
-                    ))}
                     <div className="flex justify-between py-3 text-base font-bold border-t-2 border-gray-900"><span>Net pay</span><span>{money(net, cur)}</span></div>
+                    {(earn.length > 0 || ded.length > 0) && (
+                      <div className="pt-3">
+                        <p className="text-xs text-gray-400 mb-1">{ITEMS_NOTE}</p>
+                        {earn.map((i, idx) => (
+                          <div key={`e${idx}`} className="flex justify-between py-1 text-sm"><span className="text-gray-500">{i.label}</span><span>{money(i.amount, cur)}</span></div>
+                        ))}
+                        {ded.map((i, idx) => (
+                          <div key={`d${idx}`} className="flex justify-between py-1 text-sm"><span className="text-gray-500">{i.label}</span><span className="text-red-600">- {money(i.amount, cur)}</span></div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })()}

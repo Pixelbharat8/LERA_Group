@@ -132,13 +132,16 @@ export async function loadSessionAttendanceMarks(
 export async function saveSessionAttendance(
   session: ClassSessionRow,
   classId: string,
-  records: { studentId: string; status: string }[],
+  records: { studentId: string; status: string; notes?: string }[],
   markComplete: boolean
 ): Promise<void> {
   const payload = records.map((r) => ({
     sessionId: session.id,
     studentId: r.studentId,
     status: r.status,
+    // Per-student note (SessionAttendance.notes). Only sent when the caller supplies one, so
+    // callers that do not collect notes never overwrite what is stored.
+    ...(r.notes !== undefined ? { notes: r.notes } : {}),
   }));
   await apiFetch("/api/session-attendance/bulk", {
     method: "POST",

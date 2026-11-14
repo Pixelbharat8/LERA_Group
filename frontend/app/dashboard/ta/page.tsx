@@ -49,7 +49,7 @@ export default function TADashboard() {
         studentsHelping: studentCount,
         todaySessions: todayCount,
         tasks: Array.isArray(tasks)
-          ? tasks.filter((t: { status?: string }) => t.status === "pending").length
+          ? tasks.filter((t: { status?: string }) => String(t.status).toUpperCase() === "PENDING").length
           : 0,
       });
     } catch (error) {

@@ -22,6 +22,46 @@ export default function CalendarPage() {
   const [view, setView] = useState<"month" | "week" | "day">("month");
   const [showAddModal, setShowAddModal] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  // "Add event" form. The inputs used to be unbound and Save had no handler.
+  const EMPTY_EVENT = { title: "", date: "", time: "", type: "event", description: "" };
+  const [newEvent, setNewEvent] = useState({ ...EMPTY_EVENT });
+  const [savingEvent, setSavingEvent] = useState(false);
+  const [eventError, setEventError] = useState<string | null>(null);
+
+  const handleSaveEvent = async () => {
+    setEventError(null);
+    if (!newEvent.title.trim() || !newEvent.date) {
+      setEventError(language === "VI" ? "Vui lòng nhập tiêu đề và ngày." : "Please enter a title and a date.");
+      return;
+    }
+    setSavingEvent(true);
+    try {
+      let centerId: string | null = null;
+      try {
+        const raw = Cookies.get("userData");
+        if (raw) centerId = JSON.parse(decodeURIComponent(raw)).centerId || null;
+      } catch { /* no centre on the cookie */ }
+      // CalendarEvent.startDate is a local date-time; no time chosen = an all-day event.
+      await apiFetch("/api/calendar/events", {
+        method: "POST",
+        body: JSON.stringify({
+          title: newEvent.title.trim(),
+          description: newEvent.description || null,
+          startDate: `${newEvent.date}T${newEvent.time || "00:00"}:00`,
+          type: newEvent.type,
+          allDay: !newEvent.time,
+          centerId,
+        }),
+      });
+      setShowAddModal(false);
+      setNewEvent({ ...EMPTY_EVENT });
+      await fetchEvents();
+    } catch (e: any) {
+      setEventError(e?.message || (language === "VI" ? "Không lưu được sự kiện." : "The event could not be saved."));
+    } finally {
+      setSavingEvent(false);
+    }
+  };
 
   useEffect(() => {
     const savedLang = Cookies.get("language");
@@ -343,12 +383,17 @@ export default function CalendarPage() {
               </button>
             </div>
             <div className="space-y-4">
+              {eventError && (
+                <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{eventError}</p>
+              )}
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   {language === "VI" ? "Tiêu đề" : "Title"}
                 </label>
                 <input
                   type="text"
+                  value={newEvent.title}
+                  onChange={(e) => setNewEvent({ ...newEvent, title: e.target.value })}
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
@@ -359,6 +404,8 @@ export default function CalendarPage() {
                   </label>
                   <input
                     type="date"
+                    value={newEvent.date}
+                    onChange={(e) => setNewEvent({ ...newEvent, date: e.target.value })}
                     className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
@@ -368,6 +415,8 @@ export default function CalendarPage() {
                   </label>
                   <input
                     type="time"
+                    value={newEvent.time}
+                    onChange={(e) => setNewEvent({ ...newEvent, time: e.target.value })}
                     className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
@@ -376,7 +425,11 @@ export default function CalendarPage() {
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   {language === "VI" ? "Loại" : "Type"}
                 </label>
-                <select className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
+                <select
+                  value={newEvent.type}
+                  onChange={(e) => setNewEvent({ ...newEvent, type: e.target.value })}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
                   <option value="class">{typeLabels.class}</option>
                   <option value="exam">{typeLabels.exam}</option>
                   <option value="event">{typeLabels.event}</option>
@@ -390,6 +443,8 @@ export default function CalendarPage() {
                 </label>
                 <textarea
                   rows={3}
+                  value={newEvent.description}
+                  onChange={(e) => setNewEvent({ ...newEvent, description: e.target.value })}
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
@@ -400,8 +455,12 @@ export default function CalendarPage() {
                 >
                   {language === "VI" ? "Hủy" : "Cancel"}
                 </button>
-                <button className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">
-                  {language === "VI" ? "Lưu" : "Save"}
+                <button
+                  onClick={handleSaveEvent}
+                  disabled={savingEvent}
+                  className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
+                >
+                  {savingEvent ? (language === "VI" ? "Đang lưu..." : "Saving...") : (language === "VI" ? "Lưu" : "Save")}
                 </button>
               </div>
             </div>

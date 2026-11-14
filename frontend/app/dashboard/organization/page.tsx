@@ -23,15 +23,15 @@ export default function OrganizationPage() {
           apiFetch("/api/roles").catch(() => []),
           apiFetch("/api/users").catch(() => []),
           apiFetch("/api/centers").catch(() => []),
-          apiFetch("/api/students").catch(() => []),
-          apiFetch("/api/courses").catch(() => []),
+          apiFetch("/api/students?size=1000").catch(() => []),
+          apiFetch("/api/courses?size=1000").catch(() => []),
         ]);
         setStats({
           departments: Array.isArray(depts) ? depts.length : (depts?.content?.length || 0),
           roles: Array.isArray(roles) ? roles.length : (roles?.content?.length || 0),
           users: Array.isArray(users) ? users.length : (users?.totalElements || users?.content?.length || 0),
           centers: Array.isArray(centers) ? centers.length : (centers?.content?.length || 0),
-          students: Array.isArray(students) ? students.length : (students?.content?.length || students?.totalElements || 0),
+          students: Array.isArray(students) ? students.length : (students?.totalElements ?? students?.content?.length ?? 0),
           courses: Array.isArray(courses) ? courses.length : (courses?.content?.length || 0),
         });
       } catch (e) {

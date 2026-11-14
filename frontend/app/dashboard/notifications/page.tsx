@@ -28,6 +28,9 @@ export default function NotificationsPage() {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<"all" | "unread">("all");
+  // Mark-read / mark-all / delete only change the list once the server accepted them; a failure
+  // is shown here instead of being painted over (the change used to "work" until the next reload).
+  const [actionError, setActionError] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [role, setRole] = useState<string>("");
 
@@ -87,16 +90,14 @@ export default function NotificationsPage() {
   };
 
   const markAsRead = async (id: string) => {
+    setActionError(null);
     try {
-      await apiFetch(`/api/notifications/${id}/read`, { method: "PUT" });
-      setNotifications(notifications.map(n => 
+      await apiFetch(`/api/notifications/${id}/read`, { method: "PUT" }, { silent: true });
+      setNotifications((prev) => prev.map(n => 
         n.id === id ? { ...n, isRead: true } : n
       ));
-    } catch (error) {
-      // Update locally anyway
-      setNotifications(notifications.map(n => 
-        n.id === id ? { ...n, isRead: true } : n
-      ));
+    } catch (error: any) {
+      setActionError(error?.message || "Could not mark the notification as read.");
     }
   };
 
@@ -162,11 +163,12 @@ export default function NotificationsPage() {
 
   const markAllAsRead = async () => {
     if (!userId) return;
+    setActionError(null);
     try {
-      await apiFetch(`/api/notifications/user/${userId}/read-all`, { method: "PATCH" });
-      setNotifications(notifications.map(n => ({ ...n, isRead: true })));
-    } catch (error) {
-      setNotifications(notifications.map(n => ({ ...n, isRead: true })));
+      await apiFetch(`/api/notifications/user/${userId}/read-all`, { method: "PATCH" }, { silent: true });
+      setNotifications((prev) => prev.map(n => ({ ...n, isRead: true })));
+    } catch (error: any) {
+      setActionError(error?.message || "Could not mark all notifications as read.");
     }
   };
 
@@ -218,12 +220,12 @@ export default function NotificationsPage() {
   // Delete notification
   const deleteNotification = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
+    setActionError(null);
     try {
-      await apiFetch(`/api/notifications/${id}`, { method: "DELETE" });
-      setNotifications(notifications.filter(n => n.id !== id));
-    } catch (error) {
-      // Remove locally anyway
-      setNotifications(notifications.filter(n => n.id !== id));
+      await apiFetch(`/api/notifications/${id}`, { method: "DELETE" }, { silent: true });
+      setNotifications((prev) => prev.filter(n => n.id !== id));
+    } catch (error: any) {
+      setActionError(error?.message || "Could not delete the notification.");
     }
   };
 
@@ -244,6 +246,11 @@ export default function NotificationsPage() {
 
   return (
     <div className="min-h-screen bg-gray-50 p-6">
+      {actionError && (
+        <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-700">
+          {actionError}
+        </div>
+      )}
       {/* Header */}
       <div className="mb-6">
         <nav className="text-sm text-gray-500 mb-2">

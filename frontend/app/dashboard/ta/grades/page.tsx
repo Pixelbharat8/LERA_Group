@@ -35,6 +35,7 @@ type Exam = {
   courseId?: string;
   examDate?: string;
   maxScore?: number;
+  passingScore?: number;
   totalMarks?: number;
   status?: string;
 };
@@ -85,6 +86,7 @@ const normalizeExam = (value: unknown): Exam | null => {
     courseId: toOptionalString(value.courseId),
     examDate: toOptionalString(value.examDate),
     maxScore: toOptionalNumber(value.maxScore),
+    passingScore: toOptionalNumber(value.passingScore),
     totalMarks: toOptionalNumber(value.totalMarks),
     status: toOptionalString(value.status),
   };
@@ -185,9 +187,15 @@ export default function TAGradesPage() {
       const [examsData, resultsData, assignmentsData] = await Promise.all([
         loadExamsForClassIds(classIdList),
         loadExamResultsForClassIds(classIdList),
-        teacherEntityId
-          ? apiFetch(`/api/assignments/teacher/${teacherEntityId}`).catch(() => [])
-          : Promise.resolve([]),
+        // Assignments for every class the TA supports. /api/assignments/teacher/{id} lists only
+        // the ones this TA personally CREATED, which hid everything the class teacher set.
+        Promise.all(
+          classIdList.map((cid) =>
+            apiFetch(`/api/assignments?classId=${cid}`).catch(() => [])
+          )
+        ).then((lists) =>
+          lists.flatMap((l: any) => (Array.isArray(l) ? l : Array.isArray(l?.content) ? l.content : []))
+        ),
       ]);
 
       const enrollmentLists = await Promise.all(
@@ -306,12 +314,20 @@ export default function TAGradesPage() {
 
     setSaving(true);
     try {
+      const score = Number(gradeForm.score);
+      const exam = exams.find((e) => e.id === gradeForm.examId);
+      const maxScore = examMaxScore(gradeForm.examId);
+      const percentage = Math.round((score / maxScore) * 10000) / 100;
       const payload = {
         examId: gradeForm.examId,
         studentId: gradeForm.studentId,
-        score: Number(gradeForm.score),
-        marks: Number(gradeForm.score),
-        grade: gradeForm.grade || calculateGrade(Number(gradeForm.score)),
+        score,
+        marks: score,
+        maxScore,
+        percentage,
+        // Same rule the backend applies: the exam's passing score when set, else 50%.
+        passed: exam?.passingScore != null ? score >= exam.passingScore : percentage >= 50,
+        grade: gradeForm.grade || calculateGrade(score, maxScore),
         feedback: gradeForm.feedback,
         status: "GRADED"
       };
@@ -340,7 +356,16 @@ export default function TAGradesPage() {
     }
   };
 
-  const calculateGrade = (score: number): string => {
+  const examMaxScore = (examId: string): number => {
+    const exam = exams.find((e) => e.id === examId);
+    const max = exam?.maxScore || exam?.totalMarks || 100;
+    return max > 0 ? max : 100;
+  };
+
+  // Letter grade from the PERCENTAGE of the exam's max score. It used to compare the raw score
+  // against a 0-100 scale, so 9 out of 10 was graded "F".
+  const calculateGrade = (rawScore: number, maxScore: number): string => {
+    const score = (rawScore / maxScore) * 100;
     if (score >= 90) return "A+";
     if (score >= 85) return "A";
     if (score >= 80) return "B+";
@@ -795,7 +820,7 @@ export default function TAGradesPage() {
                   className="w-full px-3 py-2 border rounded-lg"
                   placeholder="Enter score"
                   min="0"
-                  max={exams.find(e => e.id === gradeForm.examId)?.maxScore || 100}
+                  max={examMaxScore(gradeForm.examId)}
                 />
               </div>
               
@@ -803,7 +828,7 @@ export default function TAGradesPage() {
                 <label className="block text-sm font-medium text-gray-700 mb-1">Grade (Auto-calculated)</label>
                 <input
                   type="text"
-                  value={gradeForm.grade || (gradeForm.score ? calculateGrade(Number(gradeForm.score)) : "")}
+                  value={gradeForm.grade || (gradeForm.score ? calculateGrade(Number(gradeForm.score), examMaxScore(gradeForm.examId)) : "")}
                   onChange={(e) => setGradeForm(prev => ({ ...prev, grade: e.target.value }))}
                   className="w-full px-3 py-2 border rounded-lg"
                   placeholder="e.g., A, B+, C"

@@ -35,7 +35,7 @@ export default function ExamResultsPage() {
   const fetchResults = async () => {
     try {
       setLoading(true);
-      const url = buildCenterFilterUrl("/api/exam-results", shouldFilterByCenter ? userCenterId : null);
+      const url = buildCenterFilterUrl("/api/exam-results?size=1000", shouldFilterByCenter ? userCenterId : null);
       const data = await apiFetch(url);
       setResults(Array.isArray(data) ? data : []);
       setError(null);

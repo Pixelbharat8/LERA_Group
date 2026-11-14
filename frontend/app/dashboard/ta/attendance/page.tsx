@@ -107,12 +107,20 @@ export default function TAAttendancePage() {
         session.id,
         valid.map((s) => s.id)
       );
+      // Notes already saved for this session, so they show again and are not wiped on re-save.
+      const savedRows = await apiFetch(`/api/session-attendance/session/${session.id}`, {}, { silent: true }).catch(() => []);
+      const savedNotes: Record<string, string> = {};
+      if (Array.isArray(savedRows)) {
+        savedRows.forEach((row: { studentId?: string; notes?: string | null }) => {
+          if (row.studentId && row.notes) savedNotes[row.studentId] = row.notes;
+        });
+      }
       const records: Record<string, AttendanceRecord> = {};
       valid.forEach((student) => {
         records[student.id] = {
           studentId: student.id,
           status: (marks[student.id] as AttendanceRecord["status"]) || "PRESENT",
-          notes: "",
+          notes: savedNotes[student.id] || "",
         };
       });
       setAttendanceRecords(records);
@@ -168,6 +176,7 @@ export default function TAAttendancePage() {
         Object.values(attendanceRecords).map((r) => ({
           studentId: r.studentId,
           status: r.status,
+          notes: r.notes,
         })),
         markComplete
       );

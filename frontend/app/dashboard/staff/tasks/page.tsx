@@ -23,6 +23,7 @@ export default function StaffTasksPage() {
   const [filter, setFilter] = useState<string>("all");
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const [newTask, setNewTask] = useState({ title: "", description: "", priority: "medium", dueDate: "" });
 
   useEffect(() => {
@@ -48,7 +49,8 @@ export default function StaffTasksPage() {
           status: t.status?.toLowerCase() || "pending",
           priority: t.priority?.toLowerCase() || "medium",
           dueDate: t.dueDate || t.deadline,
-          assignedBy: t.assignedBy || t.createdBy?.fullname || "Manager",
+          // Name resolved by the API; never fall back to the raw assignedBy UUID or an invented "Manager".
+          assignedBy: t.assignedByName || undefined,
           category: t.category || t.type || "General",
           createdAt: t.createdAt
         })));
@@ -63,15 +65,19 @@ export default function StaffTasksPage() {
   };
 
   const handleStatusChange = async (taskId: string, newStatus: string) => {
+    setUpdateError(null);
     try {
+      // The backend stores statuses UPPERCASE (PENDING / IN_PROGRESS / COMPLETED / CANCELLED) and
+      // only stamps completedAt on "COMPLETED". No .catch: the row changes only if it was saved.
       await apiFetch(`/api/tasks/${taskId}`, {
         method: "PUT",
-        body: JSON.stringify({ status: newStatus })
-      }).catch(() => {});
-      
+        body: JSON.stringify({ status: newStatus.toUpperCase() })
+      });
+
       setTasks(tasks.map(t => t.id === taskId ? { ...t, status: newStatus as any } : t));
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error updating task:", error);
+      setUpdateError(error?.message || "The task status could not be updated. Please try again.");
     }
   };
 
@@ -88,8 +94,10 @@ export default function StaffTasksPage() {
         method: "POST",
         body: JSON.stringify({
           ...newTask,
+          priority: newTask.priority.toUpperCase(),
+          dueDate: newTask.dueDate || null,
           assigneeId: staffId,
-          status: "pending"
+          status: "PENDING"
         })
       });
 
@@ -199,6 +207,12 @@ export default function StaffTasksPage() {
           ))}
         </div>
       </div>
+
+      {updateError && (
+        <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          {updateError}
+        </p>
+      )}
 
       {/* Task List */}
       <div className="bg-white rounded-xl shadow">

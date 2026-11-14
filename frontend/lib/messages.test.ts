@@ -29,7 +29,7 @@ describe("mapInboxMessage", () => {
     const msg = mapInboxMessage({ id: 1, message: "body text" });
     expect(msg.subject).toBe("No Subject");
     expect(msg.content).toBe("body text");
-    expect(msg.sender).toBe("MESSAGE"); // falls back to type
+    expect(msg.sender).toBe("System notification"); // no sender recorded: say so, never show the raw type
     expect(msg.read).toBe(false);
   });
 

@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
+import Cookies from "js-cookie";
 import { apiFetch } from "../../../lib/api";
 import { useUserCenter } from "../../hooks/useUserCenter";
 
@@ -11,7 +12,8 @@ interface Review {
   period?: string; reviewDate?: string; overallRating?: number; status: string;
   strengths?: string; improvements?: string; goals?: string;
 }
-interface User { id: string; fullName?: string; name?: string; }
+// identity-service UserDTO spells it `fullname` (all lowercase).
+interface User { id: string; fullname?: string; }
 
 const STATUS: Record<string, string> = {
   DRAFT: "bg-gray-100 text-gray-600", SUBMITTED: "bg-blue-100 text-blue-800", ACKNOWLEDGED: "bg-green-100 text-green-800",
@@ -50,7 +52,7 @@ export default function PerformancePage() {
 
   const userName = useMemo(() => {
     const map = new Map<string, string>();
-    users.forEach((u) => map.set(u.id, u.fullName || u.name || ""));
+    users.forEach((u) => map.set(u.id, u.fullname || ""));
     return map;
   }, [users]);
 
@@ -63,8 +65,11 @@ export default function PerformancePage() {
         body: JSON.stringify({
           employeeId: form.employeeId,
           employeeName: userName.get(form.employeeId) || null,
-          reviewerId: userId, period: form.period,
-          reviewDate: new Date().toISOString().split("T")[0],
+          reviewerId: userId,
+          // The reviewee's "Reviewer" column reads reviewerName; it was never sent.
+          reviewerName: reviewerName(),
+          period: form.period,
+          reviewDate: localToday(),
           overallRating: Number(form.overallRating),
           strengths: form.strengths, improvements: form.improvements, goals: form.goals,
           status: "SUBMITTED", centerId,
@@ -74,6 +79,23 @@ export default function PerformancePage() {
       setForm({ employeeId: "", period: "", overallRating: 3, strengths: "", improvements: "", goals: "" });
       await load();
     } catch (e: any) { setError(e?.message || "Failed to create review (manager only)"); }
+  }
+
+  // The signed-in reviewer's own name: from the users list, else the login cookie.
+  function reviewerName(): string | null {
+    const fromList = userId ? userName.get(userId) : "";
+    if (fromList) return fromList;
+    try {
+      const raw = Cookies.get("userData");
+      const u = raw ? JSON.parse(decodeURIComponent(raw)) : null;
+      return u?.fullname || u?.fullName || u?.name || null;
+    } catch { return null; }
+  }
+
+  // Local calendar date (toISOString() is UTC — the previous day before 07:00 in Vietnam).
+  function localToday(): string {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   }
 
   async function acknowledge(id: string) {
@@ -144,7 +166,7 @@ export default function PerformancePage() {
                 <label className="block text-xs font-medium text-gray-700 mb-1">Employee *</label>
                 <select value={form.employeeId} onChange={(e) => setForm({ ...form, employeeId: e.target.value })} className="h-9 w-full rounded-md border border-gray-300 px-2 text-sm">
                   <option value="">— select —</option>
-                  {users.map((u) => <option key={u.id} value={u.id}>{u.fullName || u.name || u.id}</option>)}
+                  {users.map((u) => <option key={u.id} value={u.id}>{u.fullname || u.id}</option>)}
                 </select>
               </div>
               <div className="grid grid-cols-2 gap-3">

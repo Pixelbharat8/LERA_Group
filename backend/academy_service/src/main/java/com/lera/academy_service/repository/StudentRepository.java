@@ -19,6 +19,15 @@ public interface StudentRepository extends JpaRepository<Student, UUID> {
     List<Student> findByCenterId(UUID centerId);
     
     List<Student> findByParentId(UUID parentId);
+
+    /**
+     * A parent's children by parent USER id: the legacy students.parent_id column OR a row in
+     * student_parents (what the admin "Link a child" screen writes). Reading only the column
+     * returned no children for any parent linked through the UI.
+     */
+    @Query("SELECT s FROM Student s WHERE s.parentId = :parentId "
+            + "OR s.id IN (SELECT sp.studentId FROM StudentParent sp WHERE sp.parentId = :parentId)")
+    List<Student> findChildrenOfParent(@org.springframework.data.repository.query.Param("parentId") UUID parentId);
     
     List<Student> findByStatus(String status);
     

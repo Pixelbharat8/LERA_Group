@@ -123,19 +123,18 @@ export default function ActivitiesPage() {
       activity.title.toLowerCase().includes(q) ||
       activity.description.toLowerCase().includes(q) ||
       (activity.userName && activity.userName.toLowerCase().includes(q));
-    const matchesType = filter === "all" || activity.type.includes(filter);
+    const matchesType = filter === "all" || activity.type === filter;
     return matchesSearch && matchesType;
   });
 
+  // Filter options come from the activity types actually present in the loaded log. The fixed
+  // list (User / Lead / Student / Payment / Class / Attendance / Grades) matched nothing —
+  // only role and tenant events are written to activity_logs.
   const activityTypes = [
     { value: "all", label: "All Activities" },
-    { value: "USER", label: "User Activities" },
-    { value: "LEAD", label: "Lead Activities" },
-    { value: "STUDENT", label: "Student Activities" },
-    { value: "PAYMENT", label: "Payment Activities" },
-    { value: "CLASS", label: "Class Activities" },
-    { value: "ATTENDANCE", label: "Attendance" },
-    { value: "GRADE", label: "Grades" },
+    ...Array.from(new Set(activities.map((a) => a.type)))
+      .sort()
+      .map((type) => ({ value: type, label: humanize(type) })),
   ];
 
   return (

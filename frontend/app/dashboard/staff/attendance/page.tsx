@@ -5,6 +5,11 @@ import Link from "next/link";
 import { apiFetch } from "../../../../lib/api";
 import { getAuthUserIdFromCookie } from "../../../../lib/auth-context";
 
+/** yyyy-mm-dd of the LOCAL calendar day. toISOString() is UTC, so in UTC+7 a date picked on the
+ *  calendar (local midnight) came out as the previous day. */
+const localDateStr = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
 interface AttendanceRecord {
   id: string;
   userId: string;
@@ -14,8 +19,6 @@ interface AttendanceRecord {
   status: "PRESENT" | "ABSENT" | "HALF_DAY" | "LEAVE" | "PENDING";
   leaveType?: string;
   leaveReason?: string;
-  approvedBy?: string;
-  approvalStatus?: "PENDING" | "APPROVED" | "REJECTED";
   notes?: string;
 }
 
@@ -157,12 +160,11 @@ export default function StaffAttendancePage() {
           userId: String(a.markedBy ?? a.studentId ?? userId),
           date: String(
             a.date ??
-              (a.checkInTime ? String(a.checkInTime).slice(0, 10) : new Date().toISOString().split("T")[0])
+              (a.checkInTime ? String(a.checkInTime).slice(0, 10) : localDateStr(new Date()))
           ),
           checkInTime: a.checkInTime ? String(a.checkInTime).slice(11, 16) : undefined,
           checkOutTime: a.checkOutTime ? String(a.checkOutTime).slice(11, 16) : undefined,
           status: (String(a.status ?? "PRESENT") as AttendanceRecord["status"]),
-          approvalStatus: "APPROVED" as const,
           notes: String(a.notes ?? ""),
         }))
       );
@@ -221,14 +223,9 @@ export default function StaffAttendancePage() {
     return attendance.find(a => a.date === dateStr);
   };
 
-  const getStatusColor = (status: string, approvalStatus?: string) => {
-    if (approvalStatus === "PENDING") {
-      return "bg-yellow-100 border-yellow-400 text-yellow-800";
-    }
-    if (approvalStatus === "REJECTED") {
-      return "bg-red-100 border-red-400 text-red-800";
-    }
-    
+  // Attendance has no approval step in the backend (no approval field is stored or returned),
+  // so there is no "pending approval" state to show.
+  const getStatusColor = (status: string) => {
     switch (status) {
       case "PRESENT":
         return "bg-green-100 border-green-400 text-green-800";
@@ -277,7 +274,7 @@ export default function StaffAttendancePage() {
     if (clickedDate <= today) {
       setSelectedDate(clickedDate);
       const existing = getAttendanceForDate(day);
-      if (!existing || existing.approvalStatus === "REJECTED") {
+      if (!existing) {
         setShowMarkAttendanceModal(true);
       }
     }
@@ -290,7 +287,7 @@ export default function StaffAttendancePage() {
     setMessage({ type: "", text: "" });
     
     try {
-      const dateStr = selectedDate.toISOString().split("T")[0];
+      const dateStr = localDateStr(selectedDate);
       await apiFetch("/api/attendance/mark", {
         method: "POST",
         body: JSON.stringify({
@@ -302,7 +299,7 @@ export default function StaffAttendancePage() {
         })
       });
       
-      setMessage({ type: "success", text: "Attendance marked successfully! Pending approval." });
+      setMessage({ type: "success", text: "Attendance marked successfully!" });
       
       // Add to local state
       const newRecord: AttendanceRecord = {
@@ -312,7 +309,6 @@ export default function StaffAttendancePage() {
         checkInTime: attendanceForm.checkIn,
         checkOutTime: attendanceForm.checkOut,
         status: attendanceForm.status,
-        approvalStatus: "PENDING",
         notes: attendanceForm.notes
       };
       setAttendance(prev => [...prev, newRecord]);
@@ -385,13 +381,11 @@ export default function StaffAttendancePage() {
 
   // Calculate stats
   const stats = useMemo(() => {
-    const present = attendance.filter(a => a.status === "PRESENT" && a.approvalStatus !== "REJECTED").length;
+    const present = attendance.filter(a => a.status === "PRESENT").length;
     const absent = attendance.filter(a => a.status === "ABSENT").length;
     const halfDays = attendance.filter(a => a.status === "HALF_DAY").length;
     const leaves = attendance.filter(a => a.status === "LEAVE").length;
-    const pending = attendance.filter(a => a.approvalStatus === "PENDING").length;
-    
-    return { present, absent, halfDays, leaves, pending };
+    return { present, absent, halfDays, leaves };
   }, [attendance]);
 
   const isWeekend = (day: number) => {
@@ -445,7 +439,7 @@ export default function StaffAttendancePage() {
       </div>
 
       {/* Stats Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="bg-white rounded-xl shadow-sm p-4 border-l-4 border-green-500">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-green-100 rounded-lg flex items-center justify-center text-xl">✅</div>
@@ -482,15 +476,7 @@ export default function StaffAttendancePage() {
             </div>
           </div>
         </div>
-        <div className="bg-white rounded-xl shadow-sm p-4 border-l-4 border-yellow-500">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-yellow-100 rounded-lg flex items-center justify-center text-xl">⏳</div>
-            <div>
-              <p className="text-2xl font-bold text-gray-900">{stats.pending}</p>
-              <p className="text-xs text-gray-500">Pending</p>
-            </div>
-          </div>
-        </div>
+
       </div>
 
       {/* Calendar */}
@@ -549,7 +535,7 @@ export default function StaffAttendancePage() {
                     ${weekend ? "bg-gray-50 border-gray-200 cursor-not-allowed" : "hover:border-blue-400"}
                     ${today ? "ring-2 ring-blue-500 ring-offset-2" : ""}
                     ${future ? "opacity-50 cursor-not-allowed" : ""}
-                    ${record ? getStatusColor(record.status, record.approvalStatus) : "border-gray-200 bg-white"}
+                    ${record ? getStatusColor(record.status) : "border-gray-200 bg-white"}
                   `}
                 >
                   <div className="flex flex-col h-full">
@@ -559,9 +545,7 @@ export default function StaffAttendancePage() {
                     {record && (
                       <div className="flex-1 flex flex-col items-center justify-center">
                         <span className="text-lg">{getStatusIcon(record.status)}</span>
-                        {record.approvalStatus === "PENDING" && (
-                          <span className="text-[10px] text-yellow-600 font-medium">Pending</span>
-                        )}
+
                       </div>
                     )}
                     {weekend && (
@@ -594,10 +578,7 @@ export default function StaffAttendancePage() {
             <div className="w-4 h-4 rounded bg-blue-100 border border-blue-400"></div>
             <span className="text-sm text-gray-600">Leave</span>
           </div>
-          <div className="flex items-center gap-2">
-            <div className="w-4 h-4 rounded bg-yellow-100 border border-yellow-400"></div>
-            <span className="text-sm text-gray-600">Pending Approval</span>
-          </div>
+
         </div>
       </div>
 
@@ -685,7 +666,7 @@ export default function StaffAttendancePage() {
                 disabled={submitting}
                 className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
               >
-                {submitting ? "Submitting..." : "Submit for Approval"}
+                {submitting ? "Saving..." : "Save Attendance"}
               </button>
             </div>
           </div>

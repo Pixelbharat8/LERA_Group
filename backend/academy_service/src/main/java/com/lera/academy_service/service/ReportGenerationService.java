@@ -23,8 +23,14 @@ public class ReportGenerationService {
     /** Immutable result: a downloadable CSV plus a one-line summary for emails. */
     public record GeneratedReport(String filename, String csv, String summary) {}
 
+    /**
+     * There is exactly ONE report: a headcount summary (students, teachers, classes, active
+     * enrolments). {@code reportType} is accepted for compatibility but does not change the
+     * content, so the output is always labelled SUMMARY — it used to be stamped with whatever
+     * type was asked for, producing e.g. a "FINANCIAL" report with no money in it.
+     */
     public GeneratedReport generate(String reportType, UUID centerId) {
-        String type = reportType == null ? "SUMMARY" : reportType.trim().toUpperCase();
+        String type = "SUMMARY";
 
         long students = count("students", "center_id", centerId);
         long teachers = count("teachers", null, null);

@@ -30,7 +30,7 @@ function currentUserName(): string {
     const raw = Cookies.get("userData");
     if (!raw) return "";
     const u = JSON.parse(decodeURIComponent(raw));
-    return u.fullName || u.name || u.email || "";
+    return u.fullname || u.fullName || u.name || u.email || "";
   } catch {
     return "";
   }

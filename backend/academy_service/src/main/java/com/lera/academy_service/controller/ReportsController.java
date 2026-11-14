@@ -102,7 +102,8 @@ public class ReportsController {
         response.put("filename", report.filename());
         response.put("csv", report.csv());
         response.put("summary", report.summary());
-        response.put("type", reportType);
+        // Only the headcount summary exists; say so rather than echo the requested type.
+        response.put("type", "SUMMARY");
         response.put("status", "ready");
         response.put("generatedAt", LocalDateTime.now().toString());
         return ResponseEntity.ok(response);
@@ -158,15 +159,25 @@ public class ReportsController {
         }).orElse(ResponseEntity.notFound().build());
     }
 
-    // Download report
+    // Download a scheduled report: generates its CSV now from live data (same shape as /generate).
+    // This used to return a made-up "downloadUrl" to a /file endpoint that never existed and a
+    // .pdf filename for a file nobody produced.
     @GetMapping("/{reportId}/download")
     public ResponseEntity<?> downloadReport(@PathVariable UUID reportId) {
-        Map<String, Object> response = new HashMap<>();
-        response.put("id", reportId.toString());
-        response.put("downloadUrl", "/api/reports/" + reportId + "/file");
-        response.put("filename", "report_" + reportId.toString().substring(0, 8) + ".pdf");
-        response.put("expiresAt", LocalDateTime.now().plusHours(24).toString());
-        return ResponseEntity.ok(response);
+        return scheduledReportRepository.findById(reportId).map(r -> {
+            if (r.getCenterId() != null && !authz.isOrgWide()) {
+                authz.effectiveListCenterId(r.getCenterId());   // 403 for another centre's report
+            }
+            ReportGenerationService.GeneratedReport report =
+                    reportGenerationService.generate(r.getReportType(), r.getCenterId());
+            Map<String, Object> response = new HashMap<>();
+            response.put("id", reportId.toString());
+            response.put("filename", report.filename());
+            response.put("csv", report.csv());
+            response.put("summary", report.summary());
+            response.put("generatedAt", LocalDateTime.now().toString());
+            return ResponseEntity.ok((Object) response);
+        }).orElse(ResponseEntity.notFound().build());
     }
 
     // Get report types
@@ -174,13 +185,10 @@ public class ReportsController {
     public ResponseEntity<?> getReportTypes() {
         List<Map<String, Object>> types = new ArrayList<>();
         
+        // Only the report ReportGenerationService actually produces. The attendance / academic /
+        // financial / teacher / course entries listed here before had no generator behind them.
         String[][] reportTypes = {
-            {"attendance", "Attendance Report", "Track student and staff attendance"},
-            {"academic", "Academic Performance", "Student grades and progress"},
-            {"financial", "Financial Summary", "Revenue, expenses, and payments"},
-            {"enrollment", "Enrollment Report", "Student enrollment statistics"},
-            {"teacher", "Teacher Performance", "Teacher evaluation and metrics"},
-            {"course", "Course Analytics", "Course completion and engagement"},
+            {"summary", "Centre Summary", "Students, teachers, classes and active enrolments"},
         };
         
         for (String[] type : reportTypes) {

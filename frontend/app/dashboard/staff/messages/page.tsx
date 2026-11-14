@@ -10,14 +10,14 @@ interface Message {
   subject: string;
   content: string;
   senderName: string;
+  senderId?: string;
   senderEmail?: string;
   senderRole?: string;
   senderAvatar?: string;
   receiverId?: string;
   timestamp: string;
   isRead: boolean;
-  isStarred?: boolean;
-  category?: "inbox" | "sent" | "archive";
+  category?: "inbox" | "sent";
   attachments?: { name: string; url: string }[];
 }
 
@@ -42,7 +42,9 @@ export default function StaffMessagesPage() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedMessage, setSelectedMessage] = useState<Message | null>(null);
-  const [activeTab, setActiveTab] = useState<"inbox" | "sent" | "archive">("inbox");
+  // No Archive tab and no stars: the backend has no archived/starred field, so "Archive" just
+  // re-listed the inbox and a star was lost on reload.
+  const [activeTab, setActiveTab] = useState<"inbox" | "sent">("inbox");
   const [showComposeModal, setShowComposeModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [newMessage, setNewMessage] = useState({ to: "", subject: "", content: "" });
@@ -74,10 +76,10 @@ export default function StaffMessagesPage() {
           subject: m.subject,
           content: m.content,
           senderName: m.sender,
+          senderId: m.senderId,
           senderRole: m.senderRole,
           timestamp: m.timestamp,
           isRead: m.read,
-          isStarred: false,
           category: activeTab,
         }))
       );
@@ -97,16 +99,6 @@ export default function StaffMessagesPage() {
     }
   };
 
-  const handleToggleStar = async (messageId: string) => {
-    try {
-      // The star only moves if the server accepted it; it used to flip on screen regardless and
-      // then quietly flip back on the next load.
-      await apiFetch(`/api/messages/${messageId}/star`, { method: "PATCH" });
-      setMessages(messages.map(m => m.id === messageId ? { ...m, isStarred: !m.isStarred } : m));
-    } catch (error) {
-      console.error("Error toggling star:", error);
-    }
-  };
 
   const searchRecipients = async (query: string) => {
     const q = query.trim();
@@ -228,15 +220,7 @@ export default function StaffMessagesPage() {
               <span>📤</span>
               <span>Sent</span>
             </button>
-            <button
-              onClick={() => setActiveTab("archive")}
-              className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
-                activeTab === "archive" ? "bg-blue-100 text-blue-700" : "hover:bg-gray-100"
-              }`}
-            >
-              <span>📁</span>
-              <span>Archive</span>
-            </button>
+
           </div>
 
           <div className="mt-6 pt-6 border-t">
@@ -246,10 +230,7 @@ export default function StaffMessagesPage() {
                 <span className="text-gray-600">Unread</span>
                 <span className="font-medium">{unreadCount}</span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-gray-600">Starred</span>
-                <span className="font-medium">{messages.filter(m => m.isStarred).length}</span>
-              </div>
+
               <div className="flex justify-between">
                 <span className="text-gray-600">Total</span>
                 <span className="font-medium">{messages.length}</span>
@@ -309,12 +290,7 @@ export default function StaffMessagesPage() {
                             <span className="text-xs text-gray-500">
                               {new Date(message.timestamp).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
                             </span>
-                            <button
-                              onClick={(e) => { e.stopPropagation(); handleToggleStar(message.id); }}
-                              className={`text-lg ${message.isStarred ? "text-yellow-500" : "text-gray-300 hover:text-yellow-500"}`}
-                            >
-                              ★
-                            </button>
+
                           </div>
                         </div>
                         <h4 className={`text-sm truncate ${!message.isRead ? "font-semibold" : ""}`}>
@@ -364,6 +340,8 @@ export default function StaffMessagesPage() {
               <button
                 onClick={() => {
                   setNewMessage({ to: selectedMessage.senderName, subject: `Re: ${selectedMessage.subject}`, content: "" });
+                  // Address the reply to the real sender when the message recorded one.
+                  setRecipient(selectedMessage.senderId ? { id: selectedMessage.senderId, fullname: selectedMessage.senderName } : null);
                   setShowComposeModal(true);
                   setSelectedMessage(null);
                 }}
@@ -371,12 +349,7 @@ export default function StaffMessagesPage() {
               >
                 Reply
               </button>
-              <button
-                onClick={() => handleToggleStar(selectedMessage.id)}
-                className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200"
-              >
-                {selectedMessage.isStarred ? "★ Unstar" : "☆ Star"}
-              </button>
+
             </div>
           </div>
         </div>

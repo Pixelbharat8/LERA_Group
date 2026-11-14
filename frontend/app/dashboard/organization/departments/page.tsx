@@ -7,9 +7,13 @@ import { useUserCenter, buildCenterFilterUrl } from "../../../hooks/useUserCente
 
 type Department = {
   id: string;
-  name: string;
+  // Field names match the identity-service Department entity.
+  departmentCode: string;
+  departmentName: string;
+  departmentType?: string;
+  officeType?: string;
   description?: string;
-  headId?: string;
+  managerId?: string;
   centerId?: string;
   status?: string;
   createdAt?: string;
@@ -22,6 +26,21 @@ type Department = {
 
 type Center = { id: string; name: string };
 type User = { id: string; fullname?: string; name?: string; email?: string; roleName?: string };
+
+// Values the Department entity documents for department_type / office_type.
+const DEPARTMENT_TYPES = ["ACADEMIC", "ADMINISTRATIVE", "IT", "MARKETING", "HR", "FINANCE", "OPERATIONS", "STUDENT_SERVICES"];
+const OFFICE_TYPES = ["MAIN_OFFICE", "BRANCH"];
+const NON_STAFF_ROLES = ["STUDENT", "PARENT", "GUEST"];
+const EMPTY_FORM = {
+  departmentCode: "",
+  departmentName: "",
+  departmentType: "ACADEMIC",
+  officeType: "MAIN_OFFICE",
+  description: "",
+  managerId: "",
+  centerId: "",
+  status: "ACTIVE",
+};
 
 export default function DepartmentsPage() {
   const { centerId: userCenterId, shouldFilterByCenter, loading: userLoading } = useUserCenter();
@@ -41,13 +60,7 @@ export default function DepartmentsPage() {
   const [saving, setSaving] = useState(false);
 
   // Form
-  const [form, setForm] = useState({
-    name: "",
-    description: "",
-    headId: "",
-    centerId: "",
-    status: "ACTIVE",
-  });
+  const [form, setForm] = useState({ ...EMPTY_FORM });
 
   const fetchData = async () => {
     setLoading(true);
@@ -69,7 +82,7 @@ export default function DepartmentsPage() {
       // Enrich departments
       const departmentsArr = Array.isArray(departmentsData) ? departmentsData : departmentsData?.data || [];
       const enrichedDepartments = departmentsArr.map((d: any) => {
-        const head = usersArr.find((u: any) => u.id === d.headId);
+        const head = usersArr.find((u: any) => u.id === d.managerId);
         const center = centersArr.find((c: any) => c.id === d.centerId);
         const employeesInDept = usersArr.filter((u: any) => u.departmentId === d.id);
         
@@ -96,22 +109,19 @@ export default function DepartmentsPage() {
   }, [userLoading, userCenterId]);
 
   const openCreateModal = () => {
-    setForm({
-      name: "",
-      description: "",
-      headId: "",
-      centerId: "",
-      status: "ACTIVE",
-    });
+    setForm({ ...EMPTY_FORM });
     setIsEditing(false);
     setShowModal(true);
   };
 
   const openEditModal = (department: Department) => {
     setForm({
-      name: department.name || "",
+      departmentCode: department.departmentCode || "",
+      departmentName: department.departmentName || "",
+      departmentType: department.departmentType || "ACADEMIC",
+      officeType: department.officeType || "MAIN_OFFICE",
       description: department.description || "",
-      headId: department.headId || "",
+      managerId: department.managerId || "",
       centerId: department.centerId || "",
       status: department.status || "ACTIVE",
     });
@@ -126,17 +136,20 @@ export default function DepartmentsPage() {
   };
 
   const handleSave = async () => {
-    if (!form.name) {
-      alert("Please enter a department name");
+    if (!form.departmentCode.trim() || !form.departmentName.trim() || !form.departmentType || !form.officeType) {
+      alert("Department code, name, type and office type are required");
       return;
     }
     
     setSaving(true);
     try {
       const payload = {
-        name: form.name,
+        departmentCode: form.departmentCode.trim(),
+        departmentName: form.departmentName.trim(),
+        departmentType: form.departmentType,
+        officeType: form.officeType,
         description: form.description,
-        headId: form.headId || null,
+        managerId: form.managerId || null,
         centerId: form.centerId || null,
         status: form.status,
       };
@@ -178,7 +191,8 @@ export default function DepartmentsPage() {
   // Filter departments
   const filteredDepartments = departments.filter((d) => {
     const matchesSearch = 
-      d.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      d.departmentName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      d.departmentCode?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       d.description?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       d.headName?.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesCenter = !filterCenter || d.centerId === filterCenter;
@@ -199,13 +213,8 @@ export default function DepartmentsPage() {
     return new Date(dateStr).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
   };
 
-  // Get potential department heads (managers, admins)
-  const potentialHeads = users.filter(u => 
-    u.roleName === "ADMIN" || 
-    u.roleName === "CENTER_MANAGER" || 
-    u.roleName === "HEAD_TEACHER" ||
-    u.roleName === "MANAGER"
-  );
+  // Any staff member can head a department — everyone except students, parents and guests.
+  const potentialHeads = users.filter(u => !!u.roleName && !NON_STAFF_ROLES.includes(u.roleName));
 
   if (loading) {
     return (
@@ -310,7 +319,13 @@ export default function DepartmentsPage() {
               {/* Card Header */}
               <div className="bg-gradient-to-r from-purple-500 to-purple-600 p-4">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-xl font-bold text-white">{department.name}</h3>
+                  <div>
+                    <h3 className="text-xl font-bold text-white">{department.departmentName}</h3>
+                    <p className="text-xs text-purple-100">
+                      {department.departmentCode}
+                      {department.departmentType ? ` · ${department.departmentType.replace(/_/g, " ")}` : ""}
+                    </p>
+                  </div>
                   <span className={`px-3 py-1 rounded-full text-xs font-medium ${getStatusColor(department.status)}`}>
                     {department.status}
                   </span>
@@ -379,14 +394,50 @@ export default function DepartmentsPage() {
             </div>
             <div className="p-6 space-y-4">
               <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Department Code *</label>
+                <input
+                  type="text"
+                  value={form.departmentCode}
+                  onChange={(e) => setForm({ ...form, departmentCode: e.target.value })}
+                  disabled={isEditing}
+                  maxLength={50}
+                  className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
+                  placeholder="Unique code, e.g. HR-HP"
+                />
+                {isEditing && <p className="text-xs text-gray-500 mt-1">The code cannot be changed after creation.</p>}
+              </div>
+              <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Department Name *</label>
                 <input
                   type="text"
-                  value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  value={form.departmentName}
+                  onChange={(e) => setForm({ ...form, departmentName: e.target.value })}
+                  maxLength={200}
                   className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
                   placeholder="e.g. Human Resources, Academic, Finance"
                 />
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Type *</label>
+                  <select
+                    value={form.departmentType}
+                    onChange={(e) => setForm({ ...form, departmentType: e.target.value })}
+                    className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
+                  >
+                    {DEPARTMENT_TYPES.map(v => <option key={v} value={v}>{v.replace(/_/g, " ")}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Office Type *</label>
+                  <select
+                    value={form.officeType}
+                    onChange={(e) => setForm({ ...form, officeType: e.target.value })}
+                    className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
+                  >
+                    {OFFICE_TYPES.map(v => <option key={v} value={v}>{v.replace(/_/g, " ")}</option>)}
+                  </select>
+                </div>
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
@@ -401,8 +452,8 @@ export default function DepartmentsPage() {
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Department Head</label>
                 <select
-                  value={form.headId}
-                  onChange={(e) => setForm({ ...form, headId: e.target.value })}
+                  value={form.managerId}
+                  onChange={(e) => setForm({ ...form, managerId: e.target.value })}
                   className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
                 >
                   <option value="">Select Head</option>
@@ -465,7 +516,12 @@ export default function DepartmentsPage() {
             </div>
             <div className="p-6 space-y-4">
               <div className="bg-gradient-to-r from-purple-500 to-purple-600 p-4 rounded-lg text-white">
-                <h2 className="text-2xl font-bold">{selectedDepartment.name}</h2>
+                <h2 className="text-2xl font-bold">{selectedDepartment.departmentName}</h2>
+                <p className="text-sm text-purple-100">
+                  {selectedDepartment.departmentCode}
+                  {selectedDepartment.departmentType ? ` · ${selectedDepartment.departmentType.replace(/_/g, " ")}` : ""}
+                  {selectedDepartment.officeType ? ` · ${selectedDepartment.officeType.replace(/_/g, " ")}` : ""}
+                </p>
                 <span className={`inline-block mt-2 px-3 py-1 rounded-full text-xs ${getStatusColor(selectedDepartment.status)}`}>
                   {selectedDepartment.status}
                 </span>

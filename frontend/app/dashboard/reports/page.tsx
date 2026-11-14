@@ -5,24 +5,25 @@ import Cookies from "js-cookie";
 import { useLanguage } from "../../context/LanguageContext";
 import { apiFetch } from "@/lib/api";
 
+// A row of GET /api/reports is a ScheduledReport definition (academy_service entity).
 interface ReportItem {
   id: string;
-  title: string;
-  type: "academic" | "attendance" | "financial" | "performance";
-  generatedAt: Date;
-  format: "pdf" | "excel" | "csv";
-  size: string;
-  status: "ready" | "generating" | "failed";
+  name?: string;
+  reportType?: string;
+  frequency?: string;   // DAILY / WEEKLY / MONTHLY
+  recipients?: string;
+  nextRun?: string;
+  lastRun?: string;
+  enabled?: boolean;
 }
 
 export default function ReportsPage() {
   const { language, t } = useLanguage();
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [selectedType, setSelectedType] = useState<string>("all");
   const [showGenerateModal, setShowGenerateModal] = useState(false);
   const [centreSummary, setCentreSummary] = useState<Record<string, unknown> | null>(null);
-  const [genType, setGenType] = useState<string>("academic");
+  const vi = language === "VI";
   const [genBusy, setGenBusy] = useState(false);
 
   useEffect(() => {
@@ -58,7 +59,20 @@ export default function ReportsPage() {
     }
   };
 
+  const saveCsv = (csv: string, filename: string) => {
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   // Generate a report now via the real backend endpoint and download the returned CSV.
+  // The backend produces ONE report — a headcount summary (students, teachers, classes, active
+  // enrolments) as CSV. The former Academic / Attendance / Financial / Performance choices, the
+  // date range and the PDF/Excel options all produced that same file, so they are gone.
   const handleGenerate = async () => {
     setGenBusy(true);
     try {
@@ -69,16 +83,10 @@ export default function ReportsPage() {
       } catch {}
       const res = (await apiFetch("/api/reports/generate", {
         method: "POST",
-        body: JSON.stringify({ reportType: genType, centerId: centerId || null }),
+        body: JSON.stringify({ reportType: "SUMMARY", centerId: centerId || null }),
       })) as { filename?: string; csv?: string };
       if (res?.csv) {
-        const blob = new Blob([res.csv], { type: "text/csv;charset=utf-8;" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = res.filename || `${genType}-report.csv`;
-        a.click();
-        URL.revokeObjectURL(url);
+        saveCsv(res.csv, res.filename || "summary-report.csv");
       }
       setShowGenerateModal(false);
       fetchReports();
@@ -89,35 +97,11 @@ export default function ReportsPage() {
     }
   };
 
-  const reportTypes = [
-    { id: "all", label: t("all"), icon: "📊" },
-    { id: "academic", label: t("academic"), icon: "📚" },
-    { id: "attendance", label: t("attendance"), icon: "✅" },
-    { id: "financial", label: t("financial"), icon: "💰" },
-    { id: "performance", label: t("performance"), icon: "📈" }
-  ];
-
-  const formatIcons: Record<string, string> = {
-    pdf: "📄",
-    excel: "📊",
-    csv: "📝"
-  };
-
-  const typeColors: Record<string, string> = {
-    academic: "bg-blue-100 text-blue-700",
-    attendance: "bg-green-100 text-green-700",
-    financial: "bg-yellow-100 text-yellow-700",
-    performance: "bg-purple-100 text-purple-700"
-  };
-
-  const filteredReports = selectedType === "all" 
-    ? reports 
-    : reports.filter(r => r.type === selectedType);
-
-  const formatDate = (date: Date | string) => {
+  const formatDate = (date?: Date | string | null) => {
+    if (!date) return "—";
     // API JSON delivers generatedAt as a string, not a Date — coerce so .toLocaleDateString works.
     const d = date instanceof Date ? date : new Date(date);
-    if (isNaN(d.getTime())) return "";
+    if (isNaN(d.getTime())) return "—";
     return d.toLocaleDateString(language === "VI" ? "vi-VN" : "en-US", {
       year: "numeric",
       month: "short",
@@ -127,14 +111,14 @@ export default function ReportsPage() {
     });
   };
 
-  const handleDownload = async (reportId: string) => {
+  // Download = generate this scheduled report's CSV now from live data.
+  const handleDownload = async (report: ReportItem) => {
     try {
-      const data = await apiFetch(`/api/reports/${reportId}/download`);
-      if (data) {
-        alert(t("downloadStarted") || "Download started");
-      }
-    } catch {
-      alert(t("failedToDownload"));
+      const data = (await apiFetch(`/api/reports/${report.id}/download`)) as { filename?: string; csv?: string };
+      if (!data?.csv) throw new Error(t("failedToDownload"));
+      saveCsv(data.csv, data.filename || "summary-report.csv");
+    } catch (e: any) {
+      alert(e?.message || t("failedToDownload"));
     }
   };
 
@@ -193,121 +177,59 @@ export default function ReportsPage() {
       )}
 
       {/* Quick Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-3 gap-4 mb-6">
         <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center text-xl">
-              📊
-            </div>
-            <div>
-              <p className="text-2xl font-bold text-gray-900">{reports.length}</p>
-              <p className="text-sm text-gray-600">{t("totalReports")}</p>
-            </div>
-          </div>
+          <p className="text-2xl font-bold text-gray-900">{reports.length}</p>
+          <p className="text-sm text-gray-600">{vi ? "Báo cáo định kỳ" : "Scheduled reports"}</p>
         </div>
         <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-green-100 rounded-lg flex items-center justify-center text-xl">
-              ✅
-            </div>
-            <div>
-              <p className="text-2xl font-bold text-gray-900">{reports.filter(r => r.status === "ready").length}</p>
-              <p className="text-sm text-gray-600">{t("ready")}</p>
-            </div>
-          </div>
+          <p className="text-2xl font-bold text-gray-900">{reports.filter(r => r.enabled !== false).length}</p>
+          <p className="text-sm text-gray-600">{vi ? "Đang bật" : "Enabled"}</p>
         </div>
         <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-yellow-100 rounded-lg flex items-center justify-center text-xl">
-              ⏳
-            </div>
-            <div>
-              <p className="text-2xl font-bold text-gray-900">{reports.filter(r => r.status === "generating").length}</p>
-              <p className="text-sm text-gray-600">{t("generating")}</p>
-            </div>
-          </div>
-        </div>
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center text-xl">
-              📁
-            </div>
-            <div>
-              <p className="text-2xl font-bold text-gray-900">{new Set(reports.map(r => r.type)).size}</p>
-              <p className="text-sm text-gray-600">{t("reportTypes")}</p>
-            </div>
-          </div>
+          <p className="text-2xl font-bold text-gray-900">{reports.filter(r => r.enabled === false).length}</p>
+          <p className="text-sm text-gray-600">{vi ? "Tạm dừng" : "Paused"}</p>
         </div>
       </div>
 
-      {/* Type Filter */}
-      <div className="flex gap-2 mb-6 overflow-x-auto pb-2">
-        {reportTypes.map(type => (
-          <button
-            key={type.id}
-            onClick={() => setSelectedType(type.id)}
-            className={`px-4 py-2 rounded-lg text-sm whitespace-nowrap transition-colors flex items-center gap-2 ${
-              selectedType === type.id
-                ? "bg-blue-600 text-white"
-                : "bg-gray-100 text-gray-700 hover:bg-gray-200"
-            }`}
-          >
-            <span>{type.icon}</span>
-            <span>{type.label}</span>
-          </button>
-        ))}
-      </div>
-
-      {/* Reports List */}
+      {/* Scheduled reports list */}
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
         {isLoading ? (
           <div className="p-8 text-center text-gray-500">
             {t("loading")}
           </div>
-        ) : filteredReports.length === 0 ? (
+        ) : reports.length === 0 ? (
           <div className="p-8 text-center text-gray-500">
             {t("noReportsFound")}
           </div>
         ) : (
           <div className="divide-y divide-gray-200">
-            {filteredReports.map(report => (
+            {reports.map(report => (
               <div key={report.id} className="p-4 hover:bg-gray-50 transition-colors">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-4">
-                    <div className="text-3xl">{formatIcons[report.format]}</div>
-                    <div>
-                      <h3 className="font-medium text-gray-900">{report.title}</h3>
-                      <div className="flex items-center gap-2 mt-1">
-                        <span className={`px-2 py-0.5 text-xs rounded-full ${typeColors[report.type]}`}>
-                          {reportTypes.find(t => t.id === report.type)?.label}
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-4 min-w-0">
+                    <div className="text-3xl">📝</div>
+                    <div className="min-w-0">
+                      <h3 className="font-medium text-gray-900 truncate">{report.name || (vi ? "Báo cáo tổng hợp" : "Summary report")}</h3>
+                      <div className="flex flex-wrap items-center gap-2 mt-1 text-sm text-gray-500">
+                        {report.frequency && (
+                          <span className="px-2 py-0.5 text-xs rounded-full bg-blue-100 text-blue-700">{report.frequency}</span>
+                        )}
+                        <span className={`px-2 py-0.5 text-xs rounded-full ${report.enabled === false ? "bg-gray-100 text-gray-600" : "bg-green-100 text-green-700"}`}>
+                          {report.enabled === false ? (vi ? "Tạm dừng" : "Paused") : (vi ? "Đang bật" : "Enabled")}
                         </span>
-                        <span className="text-sm text-gray-500">{report.size}</span>
-                        <span className="text-sm text-gray-500">•</span>
-                        <span className="text-sm text-gray-500">{formatDate(report.generatedAt)}</span>
+                        <span>{vi ? "Lần chạy tới" : "Next run"}: {formatDate(report.nextRun)}</span>
+                        <span>•</span>
+                        <span>{vi ? "Lần chạy gần nhất" : "Last run"}: {formatDate(report.lastRun)}</span>
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    {report.status === "generating" ? (
-                      <span className="px-3 py-1 bg-yellow-100 text-yellow-700 rounded-full text-sm flex items-center gap-1">
-                        <span className="animate-spin">⏳</span>
-                        {t("generating")}...
-                      </span>
-                    ) : report.status === "failed" ? (
-                      <span className="px-3 py-1 bg-red-100 text-red-700 rounded-full text-sm">
-                        {t("failed")}
-                      </span>
-                    ) : (
-                      <>
-                        <button
-                          onClick={() => handleDownload(report.id)}
-                          className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-sm"
-                        >
-                          {t("download")}
-                        </button>
-                      </>
-                    )}
-                  </div>
+                  <button
+                    onClick={() => handleDownload(report)}
+                    className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-sm whitespace-nowrap"
+                  >
+                    {t("download")} CSV
+                  </button>
                 </div>
               </div>
             ))}
@@ -331,48 +253,11 @@ export default function ReportsPage() {
               </button>
             </div>
             <div className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  {t("reportType")}
-                </label>
-                <select value={genType} onChange={(e) => setGenType(e.target.value)} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
-                  <option value="academic">{t("academicReport")}</option>
-                  <option value="attendance">{t("attendanceReport")}</option>
-                  <option value="financial">{t("financialReport")}</option>
-                  <option value="performance">{t("performanceReport")}</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  {t("dateRange")}
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="date"
-                    className="px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                  <input
-                    type="date"
-                    className="px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  {t("format")}
-                </label>
-                <div className="flex gap-2">
-                  {["pdf", "excel", "csv"].map(format => (
-                    <label key={format} className="flex-1">
-                      <input type="radio" name="format" value={format} className="sr-only peer" defaultChecked={format === "pdf"} />
-                      <div className="p-3 text-center border rounded-lg cursor-pointer peer-checked:border-blue-500 peer-checked:bg-blue-50 peer-checked:text-blue-700 hover:bg-gray-50 transition-colors">
-                        <span className="text-2xl">{formatIcons[format]}</span>
-                        <p className="text-xs mt-1 uppercase">{format}</p>
-                      </div>
-                    </label>
-                  ))}
-                </div>
-              </div>
+              <p className="text-sm text-gray-700">
+                {vi
+                  ? "Báo cáo tổng hợp (CSV): số học viên, giáo viên, lớp học và ghi danh đang hoạt động — lấy từ dữ liệu hiện tại."
+                  : "Summary report (CSV): number of students, teachers, classes and active enrolments, from live data."}
+              </p>
               <div className="flex gap-2 justify-end pt-4">
                 <button
                   onClick={() => setShowGenerateModal(false)}

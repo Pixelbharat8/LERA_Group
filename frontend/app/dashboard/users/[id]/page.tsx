@@ -5,35 +5,20 @@ import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { 
   ArrowLeft, User, Calendar, Phone, Mail, MapPin, 
-  BookOpen, Clock, DollarSign, FileText, Activity,
-  Users, Award, AlertCircle, CheckCircle, XCircle
+  BookOpen, Clock, DollarSign, FileText, AlertCircle
 } from 'lucide-react';
 import { apiFetch } from '../../../../lib/api';
 
+// Field names match identity-service UserDTO (fullname / roleName / centerName).
 interface UserProfile {
   id: string;
-  fullName: string;
+  fullname: string;
   email: string;
   phone?: string;
-  role: string;
+  roleName: string;
   status: string;
   createdAt: string;
-  profileImage?: string;
-  center?: {
-    id: string;
-    name: string;
-  };
-}
-
-interface ActivityItem {
-  id: string;
-  activityType: string;
-  entityType?: string;
-  entityId?: string;
-  title?: string;
-  description?: string;
-  metadata?: Record<string, any>;
-  createdAt: string;
+  centerName?: string;
 }
 
 interface ClassSwitch {
@@ -49,12 +34,12 @@ export default function UnifiedUserProfilePage() {
   const userId = params.id as string;
   
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [activities, setActivities] = useState<ActivityItem[]>([]);
   const [classSwitches, setClassSwitches] = useState<ClassSwitch[]>([]);
-  const [activityCounts, setActivityCounts] = useState<Record<string, number>>({});
+  // The academy student record for this login, if there is one. A users.id is NOT a students.id,
+  // so every student-profile link and the class history must go through this record's own id.
+  const [studentId, setStudentId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('overview');
-  const [dateFilter, setDateFilter] = useState('monthly');
 
   // Fetch all user data
   useEffect(() => {
@@ -67,14 +52,17 @@ export default function UnifiedUserProfilePage() {
         const userData = await apiFetch(`/api/users/${userId}`).catch(() => null);
         if (userData) setUser(userData);
 
-        const activityData = await apiFetch(`/api/user-activity/user/${userId}/filter/${dateFilter}`).catch(() => []);
-        setActivities(Array.isArray(activityData) ? activityData : []);
+        // Resolve the student record by user id (empty list when this user is not a student).
+        const studentRows = await apiFetch(`/api/students?userId=${userId}`, {}, { silent: true }).catch(() => []);
+        const student = Array.isArray(studentRows) ? studentRows[0] : null;
+        setStudentId(student?.id ? String(student.id) : null);
 
-        const countsData = await apiFetch(`/api/user-activity/user/${userId}/counts`).catch(() => ({}));
-        setActivityCounts(countsData && typeof countsData === 'object' ? countsData : {});
-
-        const switchData = await apiFetch(`/api/class-switch/student/${userId}`).catch(() => []);
-        setClassSwitches(Array.isArray(switchData) ? switchData : []);
+        if (student?.id) {
+          const switchData = await apiFetch(`/api/class-switch/student/${student.id}`, {}, { silent: true }).catch(() => []);
+          setClassSwitches(Array.isArray(switchData) ? switchData : []);
+        } else {
+          setClassSwitches([]);
+        }
       } catch (error) {
         console.error('Error fetching user data:', error);
       } finally {
@@ -83,7 +71,7 @@ export default function UnifiedUserProfilePage() {
     };
 
     fetchUserData();
-  }, [userId, dateFilter]);
+  }, [userId]);
 
   const formatDate = (dateStr: string) => {
     if (!dateStr) return '-';
@@ -96,24 +84,16 @@ export default function UnifiedUserProfilePage() {
     });
   };
 
-  const getActivityIcon = (type: string) => {
-    switch (type) {
-      case 'ENROLLMENT': return <BookOpen className="h-4 w-4 text-blue-500" />;
-      case 'PAYMENT': return <DollarSign className="h-4 w-4 text-green-500" />;
-      case 'ATTENDANCE': return <CheckCircle className="h-4 w-4 text-purple-500" />;
-      case 'CLASS_SWITCH': return <Activity className="h-4 w-4 text-orange-500" />;
-      case 'DOCUMENT': return <FileText className="h-4 w-4 text-gray-500" />;
-      default: return <Activity className="h-4 w-4 text-gray-400" />;
-    }
-  };
-
+  // The Activity tab and its counters were removed: nothing writes user_activity, so they were
+  // permanently empty. Student-only tabs appear only when a student record exists.
   const tabs = [
     { id: 'overview', label: 'Overview', icon: User },
-    { id: 'activity', label: 'Activity Timeline', icon: Activity },
-    { id: 'classes', label: 'Class History', icon: BookOpen },
-    { id: 'payments', label: 'Payments', icon: DollarSign },
-    { id: 'attendance', label: 'Attendance', icon: Clock },
-    { id: 'documents', label: 'Documents', icon: FileText },
+    ...(studentId ? [
+      { id: 'classes', label: 'Class History', icon: BookOpen },
+      { id: 'payments', label: 'Payments', icon: DollarSign },
+      { id: 'attendance', label: 'Attendance', icon: Clock },
+      { id: 'documents', label: 'Documents', icon: FileText },
+    ] : []),
   ];
 
   if (loading) {
@@ -155,13 +135,13 @@ export default function UnifiedUserProfilePage() {
           <div className="flex items-start gap-6">
             {/* Avatar */}
             <div className="w-24 h-24 bg-gradient-to-br from-blue-500 to-purple-600 rounded-xl flex items-center justify-center text-white text-3xl font-bold">
-              {user.fullName?.charAt(0) || 'U'}
+              {user.fullname?.charAt(0) || 'U'}
             </div>
             
             {/* User Info */}
             <div className="flex-1">
               <div className="flex items-center gap-3 mb-2">
-                <h1 className="text-2xl font-bold">{user.fullName}</h1>
+                <h1 className="text-2xl font-bold">{user.fullname}</h1>
                 <span className={`px-3 py-1 rounded-full text-sm font-medium ${
                   user.status === 'ACTIVE' ? 'bg-green-100 text-green-700' :
                   user.status === 'INACTIVE' ? 'bg-gray-100 text-gray-700' :
@@ -170,7 +150,7 @@ export default function UnifiedUserProfilePage() {
                   {user.status}
                 </span>
                 <span className="px-3 py-1 bg-blue-100 text-blue-700 rounded-full text-sm font-medium">
-                  {user.role}
+                  {user.roleName}
                 </span>
               </div>
               
@@ -185,10 +165,10 @@ export default function UnifiedUserProfilePage() {
                     <span>{user.phone}</span>
                   </div>
                 )}
-                {user.center && (
+                {user.centerName && (
                   <div className="flex items-center gap-2 text-gray-600">
                     <MapPin className="h-4 w-4" />
-                    <span>{user.center.name}</span>
+                    <span>{user.centerName}</span>
                   </div>
                 )}
                 <div className="flex items-center gap-2 text-gray-600">
@@ -198,25 +178,12 @@ export default function UnifiedUserProfilePage() {
               </div>
             </div>
             
-            {/* Quick Stats */}
-            <div className="grid grid-cols-2 gap-4">
-              <div className="bg-blue-50 p-4 rounded-lg text-center">
-                <div className="text-2xl font-bold text-blue-600">{activityCounts.total || 0}</div>
-                <div className="text-xs text-gray-500">Total Activities</div>
-              </div>
-              <div className="bg-green-50 p-4 rounded-lg text-center">
-                <div className="text-2xl font-bold text-green-600">{activityCounts.payment || 0}</div>
-                <div className="text-xs text-gray-500">Payments</div>
-              </div>
-              <div className="bg-purple-50 p-4 rounded-lg text-center">
-                <div className="text-2xl font-bold text-purple-600">{activityCounts.attendance || 0}</div>
-                <div className="text-xs text-gray-500">Attendance</div>
-              </div>
+            {studentId && (
               <div className="bg-orange-50 p-4 rounded-lg text-center">
                 <div className="text-2xl font-bold text-orange-600">{classSwitches.length}</div>
                 <div className="text-xs text-gray-500">Class Switches</div>
               </div>
-            </div>
+            )}
           </div>
         </div>
       </div>
@@ -244,26 +211,6 @@ export default function UnifiedUserProfilePage() {
         </div>
       </div>
 
-      {/* Date Filter */}
-      <div className="bg-white rounded-xl shadow-sm p-4 mb-6">
-        <div className="flex items-center gap-4">
-          <span className="text-sm text-gray-600">Filter by:</span>
-          {['daily', 'weekly', 'monthly', 'yearly'].map(filter => (
-            <button
-              key={filter}
-              onClick={() => setDateFilter(filter)}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
-                dateFilter === filter
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-              }`}
-            >
-              {filter.charAt(0).toUpperCase() + filter.slice(1)}
-            </button>
-          ))}
-        </div>
-      </div>
-
       {/* Tab Content */}
       <div className="bg-white rounded-xl shadow-sm p-6">
         {activeTab === 'overview' && (
@@ -276,75 +223,13 @@ export default function UnifiedUserProfilePage() {
               </div>
               <div className="border rounded-lg p-4">
                 <h3 className="font-medium mb-3">Role</h3>
-                <span className="text-blue-600">{user.role}</span>
+                <span className="text-blue-600">{user.roleName}</span>
               </div>
-            </div>
-            
-            {/* Recent Activity Summary */}
-            <div className="border rounded-lg p-4">
-              <h3 className="font-medium mb-3">Recent Activity</h3>
-              {activities.length === 0 ? (
-                <p className="text-gray-500">No recent activity</p>
-              ) : (
-                <div className="space-y-3">
-                  {activities.slice(0, 5).map(activity => (
-                    <div key={activity.id} className="flex items-center gap-3 py-2 border-b last:border-0">
-                      {getActivityIcon(activity.activityType)}
-                      <div className="flex-1">
-                        <p className="text-sm font-medium">{activity.title || activity.activityType}</p>
-                        <p className="text-xs text-gray-500">{activity.description}</p>
-                      </div>
-                      <span className="text-xs text-gray-400">{formatDate(activity.createdAt)}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
           </div>
         )}
 
-        {activeTab === 'activity' && (
-          <div className="space-y-4">
-            <h2 className="text-lg font-semibold">Activity Timeline</h2>
-            {activities.length === 0 ? (
-              <p className="text-gray-500 text-center py-8">No activities found for the selected period</p>
-            ) : (
-              <div className="relative">
-                {/* Timeline line */}
-                <div className="absolute left-4 top-0 bottom-0 w-0.5 bg-gray-200"></div>
-                
-                <div className="space-y-4">
-                  {activities.map(activity => (
-                    <div key={activity.id} className="relative pl-10">
-                      {/* Timeline dot */}
-                      <div className="absolute left-2 top-2 w-4 h-4 bg-white border-2 border-blue-500 rounded-full"></div>
-                      
-                      <div className="bg-gray-50 p-4 rounded-lg">
-                        <div className="flex items-center justify-between mb-2">
-                          <div className="flex items-center gap-2">
-                            {getActivityIcon(activity.activityType)}
-                            <span className="font-medium">{activity.title || activity.activityType}</span>
-                          </div>
-                          <span className="text-sm text-gray-500">{formatDate(activity.createdAt)}</span>
-                        </div>
-                        {activity.description && (
-                          <p className="text-sm text-gray-600">{activity.description}</p>
-                        )}
-                        {activity.entityType && (
-                          <span className="inline-block mt-2 px-2 py-1 bg-blue-100 text-blue-700 rounded text-xs">
-                            {activity.entityType}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {activeTab === 'classes' && (
+        {activeTab === 'classes' && studentId && (
           <div className="space-y-4">
             <h2 className="text-lg font-semibold">Class Switch History</h2>
             {classSwitches.length === 0 ? (
@@ -381,39 +266,39 @@ export default function UnifiedUserProfilePage() {
           </div>
         )}
 
-        {activeTab === 'payments' && (
+        {activeTab === 'payments' && studentId && (
           <div className="space-y-4">
             <h2 className="text-lg font-semibold">Payment History</h2>
             <p className="text-gray-500 text-center py-8">
               Payment data is loaded from the payment service. 
               <br />
-              <Link href={`/dashboard/academy/students/${userId}`} className="text-blue-600 hover:underline">
+              <Link href={`/dashboard/academy/students/${studentId}`} className="text-blue-600 hover:underline">
                 View full payment details in student profile
               </Link>
             </p>
           </div>
         )}
 
-        {activeTab === 'attendance' && (
+        {activeTab === 'attendance' && studentId && (
           <div className="space-y-4">
             <h2 className="text-lg font-semibold">Attendance Records</h2>
             <p className="text-gray-500 text-center py-8">
               Attendance data is loaded from the attendance service.
               <br />
-              <Link href={`/dashboard/academy/students/${userId}`} className="text-blue-600 hover:underline">
+              <Link href={`/dashboard/academy/students/${studentId}`} className="text-blue-600 hover:underline">
                 View full attendance details in student profile
               </Link>
             </p>
           </div>
         )}
 
-        {activeTab === 'documents' && (
+        {activeTab === 'documents' && studentId && (
           <div className="space-y-4">
             <h2 className="text-lg font-semibold">Documents</h2>
             <p className="text-gray-500 text-center py-8">
               Document data is linked to user profile.
               <br />
-              <Link href={`/dashboard/academy/students/${userId}`} className="text-blue-600 hover:underline">
+              <Link href={`/dashboard/academy/students/${studentId}`} className="text-blue-600 hover:underline">
                 View and upload documents in student profile
               </Link>
             </p>

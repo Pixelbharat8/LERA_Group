@@ -38,10 +38,10 @@ export default function StaffDashboard() {
       ]);
 
       const completedTasks = Array.isArray(tasks) 
-        ? tasks.filter((t: any) => t.status === 'completed').length 
+        ? tasks.filter((t: any) => String(t.status).toUpperCase() === 'COMPLETED').length 
         : 0;
       const pendingTasks = Array.isArray(tasks) 
-        ? tasks.filter((t: any) => t.status === 'pending').length 
+        ? tasks.filter((t: any) => String(t.status).toUpperCase() === 'PENDING').length 
         : 0;
 
       setStatsData({

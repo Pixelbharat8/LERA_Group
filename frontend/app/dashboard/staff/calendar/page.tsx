@@ -38,13 +38,9 @@ export default function StaffCalendarPage() {
         staffId = parsed.id || parsed.userId;
       }
 
-      const month = currentDate.getMonth() + 1;
-      const year = currentDate.getFullYear();
-
-      const [tasks, meetings, schedules] = await Promise.all([
+      const [tasks, meetings] = await Promise.all([
         apiFetch(`/api/tasks?assigneeId=${staffId}`).catch(() => []),
         apiFetch(`/api/meetings?participantId=${staffId}`).catch(() => []),
-        apiFetch(`/api/schedules?month=${month}&year=${year}`).catch(() => []),
       ]);
 
       const calendarEvents: CalendarEvent[] = [];
@@ -67,14 +63,24 @@ export default function StaffCalendarPage() {
       // Add meetings
       if (Array.isArray(meetings)) {
         meetings.forEach((m: any) => {
+          // ParentTeacherMeeting: scheduledAt is a local date-time ("2026-11-14T09:30:00"),
+          // with subject / durationMinutes / location. There is no date, startTime or title.
+          const at = typeof m.scheduledAt === "string" ? m.scheduledAt : "";
+          if (at.length < 10) return;
+          let endTime: string | undefined;
+          const mins = Number(m.durationMinutes);
+          if (at.length >= 16 && mins > 0) {
+            const total = Number(at.slice(11, 13)) * 60 + Number(at.slice(14, 16)) + mins;
+            endTime = `${String(Math.floor(total / 60) % 24).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+          }
           calendarEvents.push({
             id: `meeting-${m.id}`,
-            title: m.title || m.subject,
-            date: m.date?.split("T")[0] || m.meetingDate?.split("T")[0],
-            startTime: m.startTime,
-            endTime: m.endTime,
+            title: m.subject || "Meeting",
+            date: at.slice(0, 10),
+            startTime: at.length >= 16 ? at.slice(11, 16) : undefined,
+            endTime,
             type: "meeting",
-            location: m.location || m.room
+            location: m.location
           });
         });
       }
@@ -129,8 +135,13 @@ export default function StaffCalendarPage() {
     return days;
   };
 
+  // LOCAL yyyy-mm-dd. toISOString() is UTC — in UTC+7 every cell (local midnight) resolved to
+  // the previous day, so events sat one day late and clicking a day selected the day before.
+  const localDateStr = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
   const getEventsForDate = (date: Date) => {
-    const dateStr = date.toISOString().split("T")[0];
+    const dateStr = localDateStr(date);
     return events.filter(e => e.date === dateStr);
   };
 
@@ -219,7 +230,7 @@ export default function StaffCalendarPage() {
           <div className="grid grid-cols-7 gap-1">
             {days.map((day, index) => {
               const dayEvents = getEventsForDate(day.date);
-              const dateStr = day.date.toISOString().split("T")[0];
+              const dateStr = localDateStr(day.date);
               
               return (
                 <div

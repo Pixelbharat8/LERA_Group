@@ -26,7 +26,60 @@ import org.springframework.data.domain.Page;
 @PreAuthorize("isAuthenticated()")
 public class MessageController {
     
+    /**
+     * notifications has no sender column; a direct message records who sent it in the generic
+     * reference pair (reference_type = MESSAGE_SENDER, reference_id = sender's users.id).
+     */
+    static final String SENDER_REFERENCE = "MESSAGE_SENDER";
+
     private final NotificationRepository notificationRepository;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
+    /**
+     * Sender id -> {name, role} for the messages that recorded one, read from the shared users
+     * table in ONE query (same approach ChatController uses for display names).
+     */
+    private Map<UUID, String[]> resolveSenders(List<Notification> notifications) {
+        Set<UUID> ids = new LinkedHashSet<>();
+        for (Notification n : notifications) {
+            if (SENDER_REFERENCE.equals(n.getReferenceType()) && n.getReferenceId() != null) {
+                ids.add(n.getReferenceId());
+            }
+        }
+        Map<UUID, String[]> out = new HashMap<>();
+        if (ids.isEmpty()) {
+            return out;
+        }
+        try {
+            String placeholders = String.join(",", Collections.nCopies(ids.size(), "?::uuid"));
+            Object[] args = ids.stream().map(UUID::toString).toArray();
+            jdbcTemplate.query(
+                    "SELECT u.id, u.fullname, u.email, "
+                            + "(SELECT r.name FROM roles r WHERE r.id = u.role_id) AS role_name "
+                            + "FROM users u WHERE u.id IN (" + placeholders + ")",
+                    rs -> {
+                        String fullname = rs.getString("fullname");
+                        String name = fullname != null && !fullname.isBlank() ? fullname : rs.getString("email");
+                        out.put(UUID.fromString(rs.getString("id")), new String[] {name, rs.getString("role_name")});
+                    },
+                    args);
+        } catch (Exception e) {
+            // Name lookup is best-effort: the inbox still lists without sender names.
+        }
+        return out;
+    }
+
+    private static void putSender(Map<String, Object> msg, Notification n, Map<UUID, String[]> senders) {
+        if (!SENDER_REFERENCE.equals(n.getReferenceType()) || n.getReferenceId() == null) {
+            return;
+        }
+        msg.put("senderId", n.getReferenceId());
+        String[] s = senders.get(n.getReferenceId());
+        if (s != null) {
+            if (s[0] != null) msg.put("senderName", s[0]);
+            if (s[1] != null) msg.put("senderRole", s[1]);
+        }
+    }
     
     @GetMapping
     public ResponseEntity<List<Map<String, Object>>> getMessages(
@@ -49,6 +102,7 @@ public class MessageController {
                     .toList();
         }
         
+        Map<UUID, String[]> senders = resolveSenders(notifications);
         List<Map<String, Object>> messages = new ArrayList<>();
         for (Notification n : notifications) {
             Map<String, Object> msg = new HashMap<>();
@@ -65,6 +119,7 @@ public class MessageController {
             msg.put("date", n.getCreatedAt());
             msg.put("referenceType", n.getReferenceType());
             msg.put("referenceId", n.getReferenceId());
+            putSender(msg, n, senders);
             messages.add(msg);
         }
         
@@ -204,8 +259,12 @@ public class MessageController {
         if (body.get("userId") != null) {
             recipientId = UUID.fromString(body.get("userId").toString());
         }
-        UUID effectiveRecipient = ConnectSecurity.effectiveNotificationUserId(authUser, recipientId);
+        // Send guard, not the inbox read guard: staff may message another user.
+        UUID effectiveRecipient = ConnectSecurity.assertCanSendMessage(authUser, recipientId);
         notification.setUserId(effectiveRecipient);
+        // Record who sent it so the recipient's inbox can show a real sender.
+        notification.setReferenceType(SENDER_REFERENCE);
+        notification.setReferenceId(authUser.getUserId());
         notification.setTitle((String) body.getOrDefault("title", "New Message"));
         notification.setMessage((String) body.getOrDefault("message", 
                                 (String) body.getOrDefault("content", "")));
@@ -221,6 +280,7 @@ public class MessageController {
         response.put("message", saved.getMessage());
         response.put("type", saved.getType());
         response.put("createdAt", saved.getCreatedAt());
+        response.put("senderId", saved.getReferenceId());
         
         return ResponseEntity.ok(response);
     }

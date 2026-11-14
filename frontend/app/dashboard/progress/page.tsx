@@ -24,9 +24,9 @@ export default function ProgressPage() {
 
   const fetchProgressData = async () => {
     try {
-      const studentsUrl = buildCenterFilterUrl("/api/students", shouldFilterByCenter ? userCenterId : null);
-      const enrollmentsUrl = buildCenterFilterUrl("/api/enrollments", shouldFilterByCenter ? userCenterId : null);
-      const examsUrl = buildCenterFilterUrl("/api/exams", shouldFilterByCenter ? userCenterId : null);
+      const studentsUrl = buildCenterFilterUrl("/api/students?size=1000", shouldFilterByCenter ? userCenterId : null);
+      const enrollmentsUrl = buildCenterFilterUrl("/api/enrollments?size=1000", shouldFilterByCenter ? userCenterId : null);
+      const examsUrl = buildCenterFilterUrl("/api/exams?size=1000", shouldFilterByCenter ? userCenterId : null);
       const [students, enrollments, exams] = await Promise.all([
         apiFetch(studentsUrl).catch(() => []),
         apiFetch(enrollmentsUrl).catch(() => []),
@@ -38,7 +38,7 @@ export default function ProgressPage() {
       
       // Calculate average completion based on enrollments
       const completedEnrollments = Array.isArray(enrollments) 
-        ? enrollments.filter((e: any) => e.status === 'completed').length 
+        ? enrollments.filter((e: any) => String(e.status).toUpperCase() === 'COMPLETED').length 
         : 0;
       const avgCompletion = enrollmentCount > 0 
         ? Math.round((completedEnrollments / enrollmentCount) * 100) 

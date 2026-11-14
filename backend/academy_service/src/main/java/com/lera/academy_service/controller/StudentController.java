@@ -28,13 +28,26 @@ import java.util.stream.Collectors;
 public class StudentController {
     
     private final StudentService studentService;
+    private final com.lera.academy_service.repository.StudentRepository studentRepository;
     private final EnrollmentRepository enrollmentRepository;
     private final ClassRepository classRepository;
     private final AcademyAuthorizationService authz;
     
     @GetMapping
     public ResponseEntity<List<Student>> getAllStudents(
-            @RequestParam(required = false) UUID centerId) {
+            @RequestParam(required = false) UUID centerId,
+            @RequestParam(required = false) UUID userId) {
+        if (userId != null) {
+            // Resolve the student record that belongs to a login (users.id → students.user_id).
+            // A users.id is NOT a students.id; the user profile screen needs this to link to the
+            // right student page. Returns an empty list when the user has no student record.
+            return ResponseEntity.ok(studentService.findByUserId(userId)
+                    .map(s -> {
+                        authz.assertCanViewStudent(s.getId());
+                        return List.of(s);
+                    })
+                    .orElse(List.of()));
+        }
         UUID effCenter = authz.effectiveListCenterId(centerId);
         if (effCenter != null) {
             return ResponseEntity.ok(studentService.findByCenterId(effCenter));
@@ -83,7 +96,8 @@ public class StudentController {
     @GetMapping("/parent/{parentId}")
     public ResponseEntity<List<Student>> getStudentsByParent(@PathVariable UUID parentId) {
         authz.assertSelfOrStaffParent(parentId);
-        return ResponseEntity.ok(studentService.findByParentId(parentId));
+        // Includes children linked through student_parents, not just students.parent_id.
+        return ResponseEntity.ok(studentRepository.findChildrenOfParent(parentId));
     }
     
     @GetMapping("/search")

@@ -16,7 +16,29 @@ public class ExamResultService {
     private final ExamRepository examRepo;
     public Page<ExamResult> getAll(Pageable pageable) { return repo.findAll(pageable); }
     public Optional<ExamResult> getById(UUID id) { return repo.findById(id); }
-    @Transactional public ExamResult save(ExamResult e) { validate(e); return repo.save(e); }
+    @Transactional public ExamResult save(ExamResult e) { applyDerived(e); validate(e); return repo.save(e); }
+
+    /**
+     * Derive maxScore / percentage / passed from the score. Results saved through
+     * /api/exam-results used to be stored exactly as the client sent them, so unless the browser
+     * happened to send {@code passed} it stayed at the entity default (false) — a 9/10 was
+     * recorded as a fail. Same rule as the bulk path in GradeController: pass = score ≥ the
+     * exam's passing score when one is set, otherwise percentage ≥ 50.
+     */
+    private void applyDerived(ExamResult e) {
+        if (e.getScore() == null) return;
+        var exam = e.getExamId() == null ? null : examRepo.findById(e.getExamId()).orElse(null);
+        BigDecimal max = exam != null && exam.getMaxScore() != null && exam.getMaxScore().signum() > 0
+                ? exam.getMaxScore() : e.getMaxScore();
+        if (max == null || max.signum() <= 0) return;
+        e.setMaxScore(max);
+        BigDecimal pct = e.getScore().multiply(HUNDRED).divide(max, 2, java.math.RoundingMode.HALF_UP);
+        e.setPercentage(pct);
+        BigDecimal passing = exam == null ? null : exam.getPassingScore();
+        e.setPassed(passing != null
+                ? e.getScore().compareTo(passing) >= 0
+                : pct.compareTo(new BigDecimal("50")) >= 0);
+    }
     @Transactional public void deleteById(UUID id) { repo.deleteById(id); }
 
     /**

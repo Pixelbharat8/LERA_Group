@@ -27,9 +27,9 @@ export default function ProgressPage() {
     try {
       const center = shouldFilterByCenter ? centerId : null;
       const [exams, enrollments, results] = await Promise.all([
-        apiFetch(buildCenterFilterUrl("/api/exams", center)).catch(() => []),
-        apiFetch(buildCenterFilterUrl("/api/enrollments", center)).catch(() => []),
-        apiFetch(buildCenterFilterUrl("/api/exam-results", center)).catch(() => []),
+        apiFetch(buildCenterFilterUrl("/api/exams?size=1000", center)).catch(() => []),
+        apiFetch(buildCenterFilterUrl("/api/enrollments?size=1000", center)).catch(() => []),
+        apiFetch(buildCenterFilterUrl("/api/exam-results?size=1000", center)).catch(() => []),
       ]);
 
       const examCount = Array.isArray(exams) ? exams.length : 0;
@@ -150,7 +150,7 @@ export default function ProgressPage() {
                   <thead>
                     <tr className="border-b">
                       <th className="text-left py-3 px-4">Exam Name</th>
-                      <th className="text-left py-3 px-4">Subject</th>
+                      <th className="text-left py-3 px-4">Type</th>
                       <th className="text-left py-3 px-4">Date</th>
                       <th className="text-center py-3 px-4">Status</th>
                     </tr>
@@ -159,12 +159,12 @@ export default function ProgressPage() {
                     {examResults.map((exam, index) => (
                       <tr key={exam.id || index} className="border-b hover:bg-gray-50">
                         <td className="py-3 px-4 font-medium">{exam.name || exam.title || 'Exam'}</td>
-                        <td className="py-3 px-4 text-gray-500">{exam.subject || 'General'}</td>
+                        <td className="py-3 px-4 text-gray-500">{exam.examType || '-'}</td>
                         <td className="py-3 px-4">{exam.examDate ? new Date(exam.examDate).toLocaleDateString() : 'TBD'}</td>
                         <td className="py-3 px-4 text-center">
                           <span className={`px-2 py-1 rounded-full text-xs font-medium ${
-                            exam.status === 'completed' ? 'bg-green-100 text-green-700' :
-                            exam.status === 'ongoing' ? 'bg-blue-100 text-blue-700' :
+                            String(exam.status).toUpperCase() === 'COMPLETED' ? 'bg-green-100 text-green-700' :
+                            String(exam.status).toUpperCase() === 'ONGOING' ? 'bg-blue-100 text-blue-700' :
                             'bg-yellow-100 text-yellow-700'
                           }`}>
                             {exam.status || 'scheduled'}
