@@ -6,7 +6,11 @@ import com.lera.social_media_service.repository.CommunityEventRepository;
 import com.lera.social_media_service.repository.CommunityPostRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import com.lera.social_media_service.security.AuthUser;
+import com.lera.social_media_service.security.SocialMediaSecurity;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -27,6 +31,7 @@ public class SocialController {
 
     private final CommunityPostRepository posts;
     private final CommunityEventRepository events;
+    private final JdbcTemplate jdbc;
 
     private Map<String, Object> toPostMap(CommunityPost p) {
         Map<String, Object> m = new HashMap<>();
@@ -39,7 +44,7 @@ public class SocialController {
         m.put("likes", p.getLikes());
         m.put("comments", p.getComments());
         m.put("shares", p.getShares());
-        m.put("isLiked", false);
+        // No per-user like record exists (likes is a plain counter), so no isLiked is claimed.
         m.put("createdAt", p.getCreatedAt());
         return m;
     }
@@ -69,19 +74,34 @@ public class SocialController {
     }
 
     @PostMapping("/posts")
-    public ResponseEntity<Map<String, Object>> createPost(@RequestBody Map<String, Object> req) {
+    public ResponseEntity<Map<String, Object>> createPost(@RequestBody Map<String, Object> req,
+                                                          @AuthenticationPrincipal AuthUser authUser) {
+        // The author is the authenticated caller — never a name or id supplied in the body, which
+        // would let anyone post as anyone (and left every post authored as the literal "User").
+        UUID authorId = SocialMediaSecurity.requireUserId(authUser);
         CommunityPost p = new CommunityPost();
-        if (req.get("authorId") != null) {
-            try { p.setAuthorId(UUID.fromString(req.get("authorId").toString())); } catch (IllegalArgumentException ignored) {}
-        }
-        p.setAuthorName(str(req.getOrDefault("authorName", "User")));
-        p.setAuthorAvatar(str(req.get("authorAvatar")));
+        p.setAuthorId(authorId);
+        p.setAuthorName(resolveAuthorName(authorId, authUser));
         p.setContent(str(req.get("content")));
         p.setImageUrl(str(req.get("imageUrl")));
-        if (req.get("centerId") != null) {
+        if (authUser.getCenterId() != null) {
+            p.setCenterId(authUser.getCenterId());
+        } else if (req.get("centerId") != null) {
             try { p.setCenterId(UUID.fromString(req.get("centerId").toString())); } catch (IllegalArgumentException ignored) {}
         }
         return ResponseEntity.ok(toPostMap(posts.save(p)));
+    }
+
+    /** users.fullname for the caller; falls back to the login email, never to an invented name. */
+    private String resolveAuthorName(UUID userId, AuthUser authUser) {
+        try {
+            List<String> names = jdbc.query("SELECT fullname FROM users WHERE id = ?",
+                    ps -> ps.setObject(1, userId), (rs, i) -> rs.getString(1));
+            if (!names.isEmpty() && names.get(0) != null && !names.get(0).isBlank()) return names.get(0);
+        } catch (Exception e) {
+            log.warn("Could not resolve author name for {}: {}", userId, e.getMessage());
+        }
+        return authUser.getEmail();
     }
 
     @PostMapping("/posts/{id}/like")

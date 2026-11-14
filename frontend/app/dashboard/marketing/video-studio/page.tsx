@@ -16,6 +16,11 @@ const ALLOWED = [
   "CENTER_MANAGER", "CENTER_ADMIN", "ACADEMIC_MANAGER", "MARKETING", "STAFF",
 ];
 
+// social_media_service only lets org-wide roles create/publish posts
+// (SocialMediaSecurity.ORG_WIDE_ROLES). Everyone else gets a 403, so the publish
+// action is not offered to them.
+const CAN_PUBLISH = ["SUPER_ADMIN", "SUPERADMIN", "CHAIRMAN", "CEO", "DIRECTOR"];
+
 export default function VideoStudioPage() {
   const { hasPermission } = usePermissions();
   const role = useMemo(() => {
@@ -28,6 +33,7 @@ export default function VideoStudioPage() {
     }
   }, []);
   const allowed = ALLOWED.includes(role) || hasPermission("socialMedia") || hasPermission("communication");
+  const canPublish = CAN_PUBLISH.includes(role);
 
   const [status, setStatus] = useState<{ configured: boolean; provider: string; costPerRender: number } | null>(null);
   const [prompt, setPrompt] = useState("");
@@ -37,6 +43,10 @@ export default function VideoStudioPage() {
   const [result, setResult] = useState<string>("");
   const [requests, setRequests] = useState<any[]>([]);
   const [acting, setActing] = useState<string | null>(null);
+  const [requestsError, setRequestsError] = useState("");
+  const [actionErrors, setActionErrors] = useState<Record<string, string>>({});
+  // Video URLs found in this session's approve responses (covers nested provider payloads).
+  const [sessionUrls, setSessionUrls] = useState<Record<string, string>>({});
   // Publish-to-social
   const PLATFORMS = ["facebook", "instagram", "tiktok", "youtube", "zalo"];
   const [pubUrl, setPubUrl] = useState("");
@@ -72,9 +82,19 @@ export default function VideoStudioPage() {
       });
       const id = created?.id;
       if (!id) throw new Error("Could not create the post");
+      // The endpoint returns the saved SocialMediaPost: status "published" when at least one
+      // platform accepted it, with publishError holding the per-platform reasons for any that
+      // did not. (A total failure is a 502 and lands in the catch below.)
       const res: any = await apiFetch(`/api/social-media-posts/${id}/publish`, { method: "PUT" });
-      const perPlatform = res?.publishResults || res?.results || res;
-      setPubResult("✅ Published. " + (perPlatform ? JSON.stringify(perPlatform) : "Check the Content Calendar for status."));
+      const postStatus = String(res?.status || "").toLowerCase();
+      const publishError = typeof res?.publishError === "string" ? res.publishError.trim() : "";
+      if (postStatus === "published" && !publishError) {
+        setPubResult("✅ Published.");
+      } else if (postStatus === "published") {
+        setPubResult("⚠️ Published to some platforms only. " + publishError);
+      } else {
+        setPubResult("⚠️ Not published" + (postStatus ? ` (status: ${postStatus})` : "") + (publishError ? ". " + publishError : "."));
+      }
     } catch (e: any) {
       // Surfaces e.g. "tiktok: skipped: not connected" — connect the platform, then retry.
       setPubResult("⚠️ " + (e?.message || "Publish failed — connect the platform first."));
@@ -88,28 +108,48 @@ export default function VideoStudioPage() {
       .catch(() => setStatus({ configured: false, provider: "", costPerRender: 0 }));
     loadRequests();
     // Which platforms are actually connected (so the chips show what will really post).
+    if (!canPublish) return;
     apiFetch("/api/social-platforms")
       .then((list: any) => setConnected(new Set(
         (Array.isArray(list) ? list : [])
           .filter((p: any) => p.isConnected)
           .map((p: any) => String(p.platformName || "").toLowerCase()))))
       .catch(() => {});
-  }, []);
+  }, [canPublish]);
 
+  // All statuses, not just PENDING: approving moves a request to RENDERED (or APPROVED when
+  // the render failed), and a PENDING-only list made the finished video — and the chance to
+  // retry a failed render — disappear the moment it was approved.
   const loadRequests = () =>
-    apiFetch("/api/ai/video/requests?status=PENDING")
-      .then((r: any) => setRequests(Array.isArray(r) ? r : []))
-      .catch(() => setRequests([]));
+    apiFetch("/api/ai/video/requests")
+      .then((r: any) => { setRequests(Array.isArray(r) ? r : []); setRequestsError(""); })
+      .catch((e: any) => { setRequests([]); setRequestsError(e?.message || "Could not load requests."); });
 
   const decide = async (id: string, action: "approve" | "reject") => {
     setActing(id + action);
+    setActionErrors((prev) => { const next = { ...prev }; delete next[id]; return next; });
     try {
-      await apiFetch(`/api/ai/video/requests/${id}/${action}`, { method: "POST", body: JSON.stringify({}) });
+      const res: any = await apiFetch(`/api/ai/video/requests/${id}/${action}`, { method: "POST", body: JSON.stringify({}) });
+      if (action === "approve") {
+        // Stored resultUrl only covers top-level URL fields; the raw provider result may nest it.
+        const url = res?.request?.resultUrl || findVideoUrl(res?.result);
+        if (url) setSessionUrls((prev) => ({ ...prev, [id]: url }));
+      }
     } catch (e: any) {
-      setResult("⚠️ " + (e?.message || `${action} failed`));
+      setActionErrors((prev) => ({ ...prev, [id]: e?.message || `${action} failed` }));
     }
     setActing(null);
     loadRequests();
+  };
+
+  const pendingRequests = requests.filter((r) => r.status === "PENDING");
+  // APPROVED = approved but the render call failed (VideoController) — can be retried.
+  const failedRequests = requests.filter((r) => r.status === "APPROVED");
+  const renderedRequests = requests.filter((r) => r.status === "RENDERED");
+
+  const fillPublishFrom = (r: any, url: string) => {
+    setPubUrl(url);
+    if (!pubCaption.trim() && r.prompt) setPubCaption(String(r.prompt));
   };
 
   const setImage = (i: number, v: string) => setImages((p) => p.map((x, idx) => (idx === i ? v : x)));
@@ -151,7 +191,7 @@ export default function VideoStudioPage() {
       setResult(JSON.stringify(res, null, 2));
       // Auto-fill the "Publish to social" URL from the render, so you don't paste it.
       const url = findVideoUrl(res);
-      if (url) {
+      if (url && canPublish) {
         setPubUrl(url);
         if (!pubCaption.trim()) setPubCaption(prompt.trim());
       }
@@ -243,7 +283,14 @@ export default function VideoStudioPage() {
         <pre className="mt-6 p-4 rounded-lg bg-gray-900 text-gray-100 text-xs overflow-auto whitespace-pre-wrap">{result}</pre>
       )}
 
-      {/* Publish a video straight to all connected social platforms */}
+      {/* Publish a video straight to all connected social platforms (org-wide roles only) */}
+      {!canPublish && (
+        <div className="mt-10 rounded-xl border border-gray-200 p-5 text-sm text-gray-500">
+          <b className="text-gray-700">Publishing to social</b> is limited to the Chairman, CEO, Director and Super Admin.
+          Share the rendered video link with one of them to post it.
+        </div>
+      )}
+      {canPublish && (
       <div className="mt-10 rounded-xl border border-gray-200 p-5">
         <h2 className="text-lg font-semibold text-gray-900 mb-1">📢 Publish to social</h2>
         <p className="text-sm text-gray-500 mb-4">
@@ -296,16 +343,20 @@ export default function VideoStudioPage() {
           )}
         </div>
       </div>
+      )}
 
       {/* Pending requests from students/customers — approving here is what triggers the paid render. */}
       <div className="mt-10">
         <h2 className="text-lg font-semibold text-gray-900 mb-1">📥 Requests from students & customers</h2>
         <p className="text-sm text-gray-500 mb-4">They can only request — a render (and its cost) happens only when you approve.</p>
-        {requests.length === 0 ? (
+        {requestsError && (
+          <div className="mb-3 p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{requestsError}</div>
+        )}
+        {pendingRequests.length === 0 ? (
           <div className="py-8 text-center text-gray-400 border-2 border-dashed border-gray-200 rounded-xl">No pending requests.</div>
         ) : (
           <div className="space-y-3">
-            {requests.map((r) => (
+            {pendingRequests.map((r) => (
               <div key={r.id} className="p-4 border border-gray-200 rounded-xl bg-white">
                 <div className="flex items-start justify-between gap-4">
                   <div className="min-w-0">
@@ -324,8 +375,71 @@ export default function VideoStudioPage() {
                       className="px-3 py-1.5 text-xs rounded-lg border border-gray-300 hover:bg-gray-50 disabled:opacity-50">Reject</button>
                   </div>
                 </div>
+                {actionErrors[r.id] && <p className="mt-2 text-xs text-red-600 break-words">⚠️ {actionErrors[r.id]}</p>}
               </div>
             ))}
+          </div>
+        )}
+
+        {failedRequests.length > 0 && (
+          <div className="mt-8">
+            <h3 className="text-sm font-semibold text-gray-900 mb-1">⚠️ Approved — render failed</h3>
+            <p className="text-xs text-gray-500 mb-3">These were approved but the provider call did not succeed. No video exists yet; retry the render or reject.</p>
+            <div className="space-y-3">
+              {failedRequests.map((r) => (
+                <div key={r.id} className="p-4 border border-amber-200 rounded-xl bg-amber-50">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <p className="text-sm text-gray-900 font-medium break-words">{r.prompt}</p>
+                      <p className="text-xs text-gray-500 mt-1">{r.requesterLabel || "Someone"} · {r.aspectRatio || "9:16"}</p>
+                    </div>
+                    <div className="flex gap-2 shrink-0">
+                      <button onClick={() => decide(r.id, "approve")} disabled={acting === r.id + "approve"}
+                        className="px-3 py-1.5 text-xs rounded-lg bg-green-600 text-white hover:bg-green-700 disabled:opacity-50">
+                        {acting === r.id + "approve" ? "Rendering…" : "Retry render"}
+                      </button>
+                      <button onClick={() => decide(r.id, "reject")} disabled={acting === r.id + "reject"}
+                        className="px-3 py-1.5 text-xs rounded-lg border border-gray-300 bg-white hover:bg-gray-50 disabled:opacity-50">Reject</button>
+                    </div>
+                  </div>
+                  {actionErrors[r.id] && <p className="mt-2 text-xs text-red-600 break-words">⚠️ {actionErrors[r.id]}</p>}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {renderedRequests.length > 0 && (
+          <div className="mt-8">
+            <h3 className="text-sm font-semibold text-gray-900 mb-3">✅ Rendered</h3>
+            <div className="space-y-3">
+              {renderedRequests.map((r) => {
+                const url: string = r.resultUrl || sessionUrls[r.id] || "";
+                return (
+                  <div key={r.id} className="p-4 border border-green-200 rounded-xl bg-white">
+                    <p className="text-sm text-gray-900 font-medium break-words">{r.prompt}</p>
+                    <p className="text-xs text-gray-400 mt-1">{r.requesterLabel || "Someone"} · {r.aspectRatio || "9:16"}</p>
+                    {url ? (
+                      <div className="mt-3 flex flex-wrap items-center gap-3">
+                        <a href={url} target="_blank" rel="noopener noreferrer"
+                          className="text-sm text-blue-600 hover:underline break-all">▶ Open video</a>
+                        {canPublish && (
+                          <button onClick={() => fillPublishFrom(r, url)}
+                            className="px-3 py-1.5 text-xs rounded-lg border border-gray-300 hover:bg-gray-50">
+                            Use in “Publish to social”
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="mt-3 text-xs text-amber-700">
+                        The render was accepted, but the provider response contained no video link that could be saved.
+                        Check the provider&apos;s dashboard for the output.
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>

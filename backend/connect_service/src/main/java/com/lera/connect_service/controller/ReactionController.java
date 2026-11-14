@@ -181,9 +181,10 @@ public class ReactionController {
                 .sorted((a, b) -> Long.compare(b.count(), a.count()))
                 .collect(Collectors.toList());
 
-        return Map.of(
+        // Mutable: add/remove put action/userId/emoji on this map (Map.of threw on every reaction).
+        return new HashMap<>(Map.of(
                 "messageId", messageId,
                 "reactions", summaries,
-                "totalCount", reactions.size());
+                "totalCount", reactions.size()));
     }
 }

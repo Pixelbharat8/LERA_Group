@@ -60,6 +60,8 @@ export default function LeraConnectPage() {
   const [remoteTypers, setRemoteTypers] = useState<{ userId: string; displayName: string }[]>([]);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showReactionPicker, setShowReactionPicker] = useState<string | null>(null);
+  /** Reactions per message id, loaded from /api/chat/reactions/batch (ChatMessage itself carries none). */
+  const [reactionsByMessage, setReactionsByMessage] = useState<Record<string, NonNullable<Message["reactions"]>>>({});
   const [onlineUsers, setOnlineUsers] = useState<Set<string>>(new Set());
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission>('default');
   const [unreadNotifications, setUnreadNotifications] = useState(0);
@@ -336,7 +338,12 @@ export default function LeraConnectPage() {
         if (prev.some((m) => m.id === processed.id)) return prev;
         return [...prev, processed];
       });
-      void refreshConversations();
+      // The frame arrived on the open conversation's topic, so the user is looking at it.
+      if (!processed.isMine && activeConversation?.id) {
+        void markConversationRead(activeConversation.id).then(() => refreshConversations());
+      } else {
+        void refreshConversations();
+      }
     },
     [userMap, currentUser, activeConversation]
   );
@@ -488,6 +495,52 @@ export default function LeraConnectPage() {
     [userMap, currentUser, activeConversation]
   );
 
+  // Reactions live in their own table and are not part of the message payload, so they are
+  // fetched separately. `replace` drops reactions of messages not in this batch (conversation open).
+  const loadReactions = async (conversationId: string, messageIds: string[], replace = false) => {
+    // Only persisted messages have a UUID; optimistic "pending-…" ids would 400 the batch call.
+    const ids = messageIds.filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id || ""));
+    if (ids.length === 0) {
+      if (replace) setReactionsByMessage({});
+      return;
+    }
+    try {
+      const data: any = await apiFetch(
+        `/api/chat/reactions/batch?conversationId=${encodeURIComponent(conversationId)}`,
+        { method: "POST", body: JSON.stringify(ids) },
+        { silent: true }
+      );
+      const next: Record<string, NonNullable<Message["reactions"]>> = {};
+      if (data && typeof data === "object") {
+        for (const id of ids) {
+          const list = Array.isArray(data[id]?.reactions) ? data[id].reactions : [];
+          next[id] = list.map((r: any) => ({
+            emoji: String(r?.emoji ?? ""),
+            count: Number(r?.count ?? 0),
+            userIds: Array.isArray(r?.userIds) ? r.userIds.map(String) : [],
+          })).filter((r: { emoji: string; count: number }) => r.emoji && r.count > 0);
+        }
+      }
+      setReactionsByMessage((prev) => (replace ? next : { ...prev, ...next }));
+    } catch {
+      // Reactions are decoration; keep whatever is already shown.
+    }
+  };
+
+  // Marks the messages the current user RECEIVED in this conversation as read. Called when a
+  // conversation is opened and when a new incoming message lands in the open one — never after
+  // the user's own send.
+  const markConversationRead = async (conversationId: string) => {
+    try {
+      await apiFetch(`/api/chat/conversations/${conversationId}/read`, { method: "PUT" }, { silent: true });
+      setConversations(prev => prev.map(c =>
+        c.id === conversationId ? { ...c, unreadCount: 0 } : c
+      ));
+    } catch {
+      // The unread badge simply stays until the next successful read.
+    }
+  };
+
   const refreshConversations = async () => {
     try {
       // Get userId directly from cookies to ensure we always have the latest value
@@ -539,9 +592,16 @@ export default function LeraConnectPage() {
           processChatMessage(m, localUserMap, currentUserId, currentUser ?? storedUser, convCtx)
         );
       
+      // Reactions can change without the message list changing; refresh the recent ones each poll.
+      void loadReactions(conversationId, processedMsgs.slice(-30).map((m) => m.id));
+
       // Only update if messages changed
       if (JSON.stringify(processedMsgs.map(m => m.id)) !== JSON.stringify(messages.map(m => m.id))) {
         setMessages(processedMsgs);
+        const knownIds = new Set(messages.map((m) => m.id));
+        if (processedMsgs.some((m) => !m.isMine && !knownIds.has(m.id))) {
+          void markConversationRead(conversationId);
+        }
         // Check for new messages and show notification
         if (processedMsgs.length > messages.length && messages.length > 0) {
           const newMsgs = processedMsgs.slice(messages.length);
@@ -655,10 +715,8 @@ export default function LeraConnectPage() {
           )
         );
       setMessages(processedMsgs);
-      await apiFetch(`/api/chat/conversations/${conversationId}/read`, { method: "PUT" }).catch(() => {});
-      setConversations(prev => prev.map(c => 
-        c.id === conversationId ? { ...c, unreadCount: 0 } : c
-      ));
+      void loadReactions(conversationId, processedMsgs.map((m) => m.id), true);
+      await markConversationRead(conversationId);
     } catch (error) {
       console.error("Error fetching messages:", error);
     } finally {
@@ -810,7 +868,6 @@ export default function LeraConnectPage() {
       description: group.description,
       type: "GROUP",
       memberCount: group.memberCount,
-      isOnline: true,
     };
     setActiveConversation(groupConv);
     fetchMessages(group.id, groupConv);
@@ -954,7 +1011,8 @@ export default function LeraConnectPage() {
           // non-critical
         }
 
-        fetchMessages(activeConversation.id);
+        // Refresh without marking read: sending a message is not reading one.
+        void refreshMessages(activeConversation.id);
         setConversations((prev) =>
           prev.map((c) =>
             c.id === activeConversation.id
@@ -1026,7 +1084,6 @@ export default function LeraConnectPage() {
           avatarUrl: user.avatarUrl,
           lastMessage: "Conversation started",
           unreadCount: 0,
-          isOnline: true,
           type: "DIRECT",
           participantIds: [senderId, user.id],
           otherParticipantId: user.id,
@@ -1276,7 +1333,7 @@ export default function LeraConnectPage() {
             attachmentUrl: result.fileUrl,
           }),
         });
-        fetchMessages(activeConversation.id);
+        void refreshMessages(activeConversation.id);
       }
     } catch (error) {
       console.error("Error uploading file:", error);
@@ -1343,11 +1400,13 @@ export default function LeraConnectPage() {
           emoji,
         }),
       });
-      setShowReactionPicker(null);
-      // Refresh messages to get updated reactions
-      fetchMessages(activeConversation.id);
     } catch (error) {
       console.error("Error adding reaction:", error);
+    } finally {
+      setShowReactionPicker(null);
+      // Always re-read the stored reactions for this message, so what is shown is what was saved
+      // (the endpoint toggles: the same emoji again removes it).
+      void loadReactions(activeConversation.id, [messageId]);
     }
   };
 
@@ -1785,18 +1844,23 @@ export default function LeraConnectPage() {
   // Delete a conversation
   const deleteConversation = async (conversationId: string) => {
     try {
+      // The backend has no per-user hide/clear: this soft-deletes every message for ALL
+      // participants and keeps the conversation itself. So the conversation stays in the list
+      // (emptied) instead of vanishing here and reappearing on the next refresh.
       await apiFetch(`/api/chat/conversations/${conversationId}`, {
         method: "DELETE",
       });
-      setConversations(prev => prev.filter(c => c.id !== conversationId));
+      setConversations(prev => prev.map(c =>
+        c.id === conversationId ? { ...c, lastMessage: "", lastMessageTime: "", unreadCount: 0 } : c
+      ));
       if (activeConversation?.id === conversationId) {
-        setActiveConversation(null);
         setMessages([]);
+        setReactionsByMessage({});
       }
       setShowDeleteConfirm(null);
     } catch (error) {
-      console.error("Error deleting conversation:", error);
-      alert("Failed to delete conversation");
+      console.error("Error clearing conversation:", error);
+      alert("Failed to clear the conversation");
     }
   };
 
@@ -1987,9 +2051,6 @@ export default function LeraConnectPage() {
                       <div className="w-14 h-14 bg-gradient-to-br from-emerald-400 to-teal-500 rounded-full flex items-center justify-center text-white font-bold text-lg shadow-md">
                         {displayName?.charAt(0)?.toUpperCase() || "?"}
                       </div>
-                      {conv.isOnline && (
-                        <div className="absolute bottom-0 right-0 w-4 h-4 bg-green-500 rounded-full border-2 border-white shadow"></div>
-                      )}
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between mb-1">
@@ -2018,6 +2079,9 @@ export default function LeraConnectPage() {
                       )}
                       {conv.isMuted && (
                         <span className="text-xs text-gray-400" title="Muted">🔕</span>
+                      )}
+                      {conv.isArchived && (
+                        <span className="text-xs text-gray-400" title="Archived">📁</span>
                       )}
                     </div>
                     
@@ -2070,7 +2134,7 @@ export default function LeraConnectPage() {
                             className="w-full px-4 py-2 text-left text-sm hover:bg-red-50 text-red-600 flex items-center gap-2"
                           >
                             <span>🗑️</span>
-                            Delete
+                            Clear messages for everyone
                           </button>
                         </div>
                       )}
@@ -2156,9 +2220,10 @@ export default function LeraConnectPage() {
                               Live
                             </span>
                           )}
+                          {/* No presence source exists, so no Online/Offline claim for direct chats. */}
                           {activeConversation.type === "GROUP"
                             ? `${activeConversation.memberCount || 0} members`
-                            : activeConversation.isOnline ? "🟢 Online" : "⚪ Offline"}
+                            : null}
                         </p>
                       </div>
                     </>
@@ -2344,13 +2409,22 @@ export default function LeraConnectPage() {
                         </div>
                         
                         {/* Display reactions if any */}
-                        {msg.reactions && msg.reactions.length > 0 && (
+                        {(reactionsByMessage[msg.id]?.length ?? 0) > 0 && (
                           <div className={`flex gap-1 mt-1 ${msg.isMine ? 'justify-end' : 'justify-start'}`}>
-                            {msg.reactions.map((r, idx) => (
-                              <span key={idx} className="bg-white border rounded-full px-2 py-0.5 text-sm shadow-sm">
+                            {reactionsByMessage[msg.id].map((r, idx) => {
+                              const mine = r.userIds.includes(getCurrentUserId().trim());
+                              return (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); addReaction(msg.id, r.emoji); }}
+                                title={mine ? "Remove your reaction" : "React with this"}
+                                className={`border rounded-full px-2 py-0.5 text-sm shadow-sm ${mine ? "bg-emerald-50 border-emerald-300" : "bg-white"}`}
+                              >
                                 {r.emoji} {r.count > 1 && <span className="text-xs text-gray-500">{r.count}</span>}
-                              </span>
-                            ))}
+                              </button>
+                              );
+                            })}
                           </div>
                         )}
                         </div>
@@ -3266,12 +3340,12 @@ export default function LeraConnectPage() {
                 <span className="text-3xl">🗑️</span>
               </div>
               <h3 className="text-xl font-bold text-gray-900 mb-2">
-                Delete {showDeleteConfirm.type === 'message' ? 'Message' : 'Conversation'}?
+                {showDeleteConfirm.type === 'message' ? 'Delete Message?' : 'Clear messages for everyone?'}
               </h3>
               <p className="text-gray-500 mb-6">
                 {showDeleteConfirm.type === 'message' 
                   ? 'This message will be permanently deleted.' 
-                  : 'This conversation and all its messages will be permanently deleted.'}
+                  : 'Every message in this conversation will be removed for ALL participants, not just for you. The conversation itself stays in everyone\'s list. To only hide it from your own list, use Archive instead.'}
               </p>
               <div className="flex gap-3">
                 <button
@@ -3290,7 +3364,7 @@ export default function LeraConnectPage() {
                   }}
                   className="flex-1 px-4 py-3 bg-red-500 hover:bg-red-600 text-white rounded-xl font-semibold transition-colors"
                 >
-                  Delete
+                  {showDeleteConfirm.type === 'message' ? 'Delete' : 'Clear for everyone'}
                 </button>
               </div>
             </div>

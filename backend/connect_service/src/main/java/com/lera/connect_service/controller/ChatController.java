@@ -88,6 +88,44 @@ public class ChatController {
         return "User " + userId.substring(0, Math.min(8, userId.length()));
     }
 
+    /**
+     * The caller's own pin/mute/archive flags, keyed by conversation id. Read with the JdbcTemplate
+     * this controller already has (same shared-schema pattern as getUserName) from the table
+     * ConversationPrefsController writes. Without these in the list response the client's
+     * optimistic pin/mute/archive was overwritten by the next list refresh a few seconds later.
+     */
+    private Map<String, Map<String, Object>> loadConversationPrefs(UUID userId) {
+        Map<String, Map<String, Object>> byConversation = new HashMap<>();
+        try {
+            List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                    "SELECT conversation_id, is_archived, is_muted, is_pinned, pin_order, muted_until "
+                            + "FROM user_conversation_prefs WHERE user_id = ?", userId);
+            if (rows == null) return byConversation;
+            LocalDateTime now = LocalDateTime.now();
+            for (Map<String, Object> row : rows) {
+                Object convId = row.get("conversation_id");
+                if (convId == null) continue;
+                LocalDateTime mutedUntil = null;
+                Object mu = row.get("muted_until");
+                if (mu instanceof java.sql.Timestamp ts) mutedUntil = ts.toLocalDateTime();
+                else if (mu instanceof LocalDateTime ldt) mutedUntil = ldt;
+                // A timed mute that has lapsed is no longer a mute.
+                boolean muted = Boolean.TRUE.equals(row.get("is_muted"))
+                        && (mutedUntil == null || mutedUntil.isAfter(now));
+                Map<String, Object> prefs = new HashMap<>();
+                prefs.put("isArchived", Boolean.TRUE.equals(row.get("is_archived")));
+                prefs.put("isMuted", muted);
+                prefs.put("isPinned", Boolean.TRUE.equals(row.get("is_pinned")));
+                prefs.put("pinOrder", row.get("pin_order") instanceof Number n ? n.intValue() : 0);
+                if (muted && mutedUntil != null) prefs.put("mutedUntil", mutedUntil.toString());
+                byConversation.put(convId.toString(), prefs);
+            }
+        } catch (Exception e) {
+            // Prefs are decoration on the list; never fail the conversation list over them.
+        }
+        return byConversation;
+    }
+
     private Map<String, Object> toConversationSummary(Conversation conv, String userId) {
         List<ChatMessage> messages = chatMessageRepository.findByLeadIdOrderBySentAtAsc(conv.getId());
         messages = messages.stream()
@@ -130,7 +168,9 @@ public class ChatController {
         convMap.put("lastMessage", lastMessagePreview);
         convMap.put("lastMessageTime", lastMsg != null && lastMsg.getSentAt() != null ? lastMsg.getSentAt().toString() : "");
         convMap.put("unreadCount", (int) unreadCount);
-        convMap.put("isOnline", true);
+        // No "isOnline" here. It used to be hardcoded true for every conversation. The only presence
+        // store (user_online_status) is written by an endpoint no client calls, so there is no real
+        // signal to report — the field is omitted rather than invented.
         convMap.put("type", conv.getConversationType() != null ? conv.getConversationType() : "DIRECT");
         convMap.put("participantIds", participantIds.stream().map(UUID::toString).collect(Collectors.toList()));
         return convMap;
@@ -184,12 +224,29 @@ public class ChatController {
             UUID userUUID = chatAuth.effectiveUserId(authUser, userId);
             String userIdStr = userUUID.toString();
             List<Map<String, Object>> conversations = new ArrayList<>();
+            Map<String, Map<String, Object>> prefs = loadConversationPrefs(userUUID);
             for (Conversation conv : conversationRepository.findByParticipantId(userUUID)) {
                 if (conv.getIsActive() == null || conv.getIsActive()) {
-                    conversations.add(toConversationSummary(conv, userIdStr));
+                    Map<String, Object> summary = toConversationSummary(conv, userIdStr);
+                    Map<String, Object> p = prefs.get(conv.getId().toString());
+                    summary.put("isArchived", p != null && Boolean.TRUE.equals(p.get("isArchived")));
+                    summary.put("isMuted", p != null && Boolean.TRUE.equals(p.get("isMuted")));
+                    summary.put("isPinned", p != null && Boolean.TRUE.equals(p.get("isPinned")));
+                    summary.put("pinOrder", p != null ? p.get("pinOrder") : 0);
+                    if (p != null && p.get("mutedUntil") != null) summary.put("mutedUntil", p.get("mutedUntil"));
+                    conversations.add(summary);
                 }
             }
             conversations.sort((a, b) -> {
+                // Pinned first (in pin order), then most recent message.
+                boolean pinA = Boolean.TRUE.equals(a.get("isPinned"));
+                boolean pinB = Boolean.TRUE.equals(b.get("isPinned"));
+                if (pinA != pinB) return pinA ? -1 : 1;
+                if (pinA) {
+                    int oa = a.get("pinOrder") instanceof Number n ? n.intValue() : 0;
+                    int ob = b.get("pinOrder") instanceof Number n ? n.intValue() : 0;
+                    if (oa != ob) return Integer.compare(oa, ob);
+                }
                 String timeA = (String) a.get("lastMessageTime");
                 String timeB = (String) b.get("lastMessageTime");
                 if (timeB == null || timeB.isEmpty()) return -1;
@@ -426,7 +483,13 @@ public class ChatController {
             @AuthenticationPrincipal AuthUser authUser) {
         try {
             Conversation conv = chatAuth.requireParticipantConversation(authUser, conversationId);
-            List<ChatMessage> unreadMessages = chatMessageRepository.findUnreadMessages(conv.getId());
+            // Only messages the caller RECEIVED. This used to mark every unread message in the
+            // conversation, so a sender opening (or just sending into) the thread marked their own
+            // outgoing messages read before the recipient ever saw them — no unread badge, and a
+            // false "read" tick on the sender's side.
+            UUID reader = ConnectSecurity.requireUserId(authUser);
+            List<ChatMessage> unreadMessages =
+                    chatMessageRepository.findUnreadMessagesNotSentBy(conv.getId(), reader);
 
             for (ChatMessage msg : unreadMessages) {
                 msg.setIsRead(true);
@@ -576,7 +639,10 @@ public class ChatController {
         }
     }
 
-    // Delete a conversation and all its messages
+    // Clears a conversation's messages FOR EVERY PARTICIPANT (soft delete). There is no per-user
+    // "hidden"/"cleared" state in the model (UserConversationPrefs has only pin/mute/archive), so
+    // this cannot be scoped to the caller; the conversation row itself is kept and stays listed.
+    // The client labels and confirms it as "clear for everyone". Per-user hiding is Archive.
     @DeleteMapping("/conversations/{conversationId}")
     public ResponseEntity<?> deleteConversation(
             @PathVariable String conversationId,
@@ -593,7 +659,8 @@ public class ChatController {
             chatMessageRepository.saveAll(messages);
             
             return ResponseEntity.ok(Map.of(
-                "message", "Conversation deleted",
+                "message", "Conversation messages cleared for all participants",
+                "scope", "ALL_PARTICIPANTS",
                 "deletedMessages", messages.size()
             ));
         } catch (ResponseStatusException ex) {

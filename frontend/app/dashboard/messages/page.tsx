@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import Cookies from "js-cookie";
 import { apiFetch } from "@/lib/api";
 import { getAuthUserIdFromCookie } from "@/lib/auth-context";
+import { loadChatUserDirectory } from "@/lib/users-directory";
 
 interface Conversation {
   id: string;
@@ -12,7 +13,6 @@ interface Conversation {
   lastMessage: string;
   timestamp: Date;
   unreadCount: number;
-  isOnline: boolean;
   type: "direct" | "group";
 }
 
@@ -24,6 +24,8 @@ interface Message {
   content: string;
   timestamp: Date;
   isRead: boolean;
+  /** "sending" until the POST resolves; "failed" if it threw (never shown as delivered). */
+  status?: "sending" | "failed";
   attachments?: { name: string; type: string; url: string }[];
 }
 
@@ -37,6 +39,25 @@ export default function MessagesPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [showNewChatModal, setShowNewChatModal] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  // senderId → display name, loaded once from the user directory (/api/users). ChatMessage
+  // carries only senderId, so without this every incoming avatar was "?".
+  const userNamesRef = useRef<Map<string, string> | null>(null);
+
+  const loadUserNames = async (): Promise<Map<string, string>> => {
+    if (userNamesRef.current) return userNamesRef.current;
+    const map = new Map<string, string>();
+    try {
+      const users = await loadChatUserDirectory();
+      users.forEach(u => {
+        const name = u.fullname || u.name || "";
+        if (u.id && name) map.set(String(u.id), name);
+      });
+    } catch {
+      // Names stay unresolved; the direct-chat fallback below still applies.
+    }
+    userNamesRef.current = map;
+    return map;
+  };
 
   useEffect(() => {
     const savedLang = Cookies.get("language");
@@ -46,9 +67,9 @@ export default function MessagesPage() {
 
   useEffect(() => {
     if (selectedConversation) {
-      fetchMessages(selectedConversation.id);
+      fetchMessages(selectedConversation);
     }
-  }, [selectedConversation]);
+  }, [selectedConversation?.id]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -68,8 +89,8 @@ export default function MessagesPage() {
           lastMessage: c.lastMessage || "",
           timestamp: c.lastMessageTime ? new Date(c.lastMessageTime) : new Date(),
           unreadCount: Number(c.unreadCount) || 0,
-          isOnline: !!c.isOnline,
-          type: c.type === "group" ? "group" : "direct",
+          // The backend emits "GROUP" / "DIRECT" (upper case).
+          type: String(c.type || "").toUpperCase() === "GROUP" ? "group" : "direct",
         }))
       );
     } catch {
@@ -79,57 +100,100 @@ export default function MessagesPage() {
     }
   };
 
-  const fetchMessages = async (conversationId: string) => {
+  const fetchMessages = async (conversation: Conversation) => {
+    const conversationId = conversation.id;
     try {
-      const data = await apiFetch(`/api/chat/conversations/${conversationId}/messages`);
+      const [data, names] = await Promise.all([
+        apiFetch(`/api/chat/conversations/${conversationId}/messages`),
+        loadUserNames(),
+      ]);
       const me = getAuthUserIdFromCookie();
+      // In a direct chat the only other sender is the person the conversation is named after
+      // (the list returns "Name (ROLE)"), which covers users the caller's directory can't list.
+      const directFallback = conversation.type === "direct" ? conversation.name.split(" (")[0] : "";
       // Map raw ChatMessage entities (message / sentAt / senderId) → the page's Message shape;
       // mark the current user's messages as "me" so they align right.
       const list = Array.isArray(data) ? data : [];
       setMessages(
-        list.map((m: any) => {
+        list
+          .filter((m: any) => m.messageType !== "SYSTEM")
+          .map((m: any) => {
           const sid = m.senderId ? String(m.senderId) : "";
           const mine = !!me && sid === String(me);
+          const senderName = mine ? "" : (names.get(sid) || directFallback);
           return {
             id: String(m.id ?? Date.now()),
             senderId: mine ? "me" : sid,
-            senderName: m.senderName || "",
-            senderAvatar: (m.senderName || "?").charAt(0).toUpperCase(),
+            senderName,
+            senderAvatar: senderName ? senderName.charAt(0).toUpperCase() : "?",
             content: m.message ?? m.content ?? "",
             timestamp: m.sentAt ? new Date(m.sentAt) : new Date(),
-            isRead: m.isRead ?? true,
+            isRead: m.isRead === true,
           };
         })
       );
     } catch {
       setMessages([]);
+      return;
+    }
+    // Opening the conversation reads it: clear the unread count server-side (only messages the
+    // caller received are affected) and then locally.
+    try {
+      await apiFetch(`/api/chat/conversations/${conversationId}/read`, { method: "PUT" }, { silent: true });
+      setConversations(prev => prev.map(c => (c.id === conversationId ? { ...c, unreadCount: 0 } : c)));
+    } catch {
+      // Leave the badge as it is; it reflects what the server still considers unread.
+    }
+  };
+
+  const postMessage = async (conversationId: string, localId: string, content: string) => {
+    try {
+      const saved: any = await apiFetch(`/api/chat/messages`, {
+        method: "POST",
+        body: JSON.stringify({ conversationId, message: content })
+      });
+      setMessages(prev => prev.map(m => m.id === localId
+        ? {
+            ...m,
+            id: saved?.id ? String(saved.id) : m.id,
+            status: undefined,
+            isRead: saved?.isRead === true,
+            timestamp: saved?.sentAt ? new Date(saved.sentAt) : m.timestamp,
+          }
+        : m));
+      setConversations(prev => prev.map(c => c.id === conversationId
+        ? { ...c, lastMessage: content, timestamp: new Date() }
+        : c));
+    } catch {
+      setMessages(prev => prev.map(m => (m.id === localId ? { ...m, status: "failed" } : m)));
     }
   };
 
   const handleSendMessage = async () => {
-    if (!newMessage.trim() || !selectedConversation) return;
+    const content = newMessage.trim();
+    if (!content || !selectedConversation) return;
 
+    const localId = `local-${Date.now()}`;
     const message: Message = {
-      id: Date.now().toString(),
+      id: localId,
       senderId: "me",
-      senderName: "Me",
-      senderAvatar: "ME",
-      content: newMessage,
+      senderName: "",
+      senderAvatar: "",
+      content,
       timestamp: new Date(),
-      isRead: true
+      isRead: false,
+      status: "sending"
     };
 
     setMessages(prev => [...prev, message]);
     setNewMessage("");
+    await postMessage(selectedConversation.id, localId, content);
+  };
 
-    try {
-      await apiFetch(`/api/chat/messages`, {
-        method: "POST",
-        body: JSON.stringify({ conversationId: selectedConversation.id, message: newMessage })
-      });
-    } catch {
-      // Message already added to UI optimistically
-    }
+  const retryMessage = async (message: Message) => {
+    if (!selectedConversation || message.status !== "failed") return;
+    setMessages(prev => prev.map(m => (m.id === message.id ? { ...m, status: "sending" } : m)));
+    await postMessage(selectedConversation.id, message.id, message.content);
   };
 
   const formatTime = (date: Date | string | undefined | null) => {
@@ -222,9 +286,6 @@ export default function MessagesPage() {
                       }`}>
                         {conversation.avatar}
                       </div>
-                      {conversation.isOnline && (
-                        <span className="absolute bottom-0 right-0 w-3 h-3 bg-green-500 border-2 border-white rounded-full"></span>
-                      )}
                     </div>
                     <div className="flex-1 min-w-0 text-left">
                       <div className="flex items-center justify-between">
@@ -260,11 +321,6 @@ export default function MessagesPage() {
                     </div>
                     <div>
                       <h3 className="font-medium text-gray-900">{selectedConversation.name}</h3>
-                      <p className="text-xs text-gray-500">
-                        {selectedConversation.isOnline
-                          ? (language === "VI" ? "Đang hoạt động" : "Online")
-                          : (language === "VI" ? "Ngoại tuyến" : "Offline")}
-                      </p>
                     </div>
                   </div>
                   {/* Call / video / info aren't implemented — disable so they
@@ -298,9 +354,9 @@ export default function MessagesPage() {
                         <div>
                           <div className={`rounded-2xl px-4 py-2 ${
                             message.senderId === "me"
-                              ? "bg-blue-600 text-white"
+                              ? (message.status === "failed" ? "bg-red-50 text-red-900 border border-red-300" : "bg-blue-600 text-white")
                               : "bg-gray-100 text-gray-900"
-                          }`}>
+                          }${message.status === "sending" ? " opacity-60" : ""}`}>
                             <p>{message.content}</p>
                           </div>
                           <p className={`text-xs mt-1 ${
@@ -309,7 +365,22 @@ export default function MessagesPage() {
                             {message.timestamp instanceof Date && !isNaN(message.timestamp.getTime())
                               ? message.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                               : ""}
-                            {message.senderId === "me" && (
+                            {message.senderId === "me" && message.status === "sending" && (
+                              <span className="ml-1">{language === "VI" ? "Đang gửi…" : "Sending…"}</span>
+                            )}
+                            {message.senderId === "me" && message.status === "failed" && (
+                              <span className="ml-1 text-red-600">
+                                {language === "VI" ? "Gửi thất bại." : "Not sent."}{" "}
+                                <button
+                                  type="button"
+                                  onClick={() => retryMessage(message)}
+                                  className="underline font-medium"
+                                >
+                                  {language === "VI" ? "Thử lại" : "Retry"}
+                                </button>
+                              </span>
+                            )}
+                            {message.senderId === "me" && !message.status && (
                               <span className="ml-1">{message.isRead ? "✓✓" : "✓"}</span>
                             )}
                           </p>

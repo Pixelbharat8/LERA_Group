@@ -58,6 +58,9 @@ type UseConnectStompOptions = {
 
 /**
  * Subscribes to /topic/chat/{conversationId} when a conversation is open.
+ * For a group chat `conversationId` is the GROUP id (the id the page opens and sends with);
+ * ChatRealtimePublisher publishes group messages on /topic/chat/{groupId} as well as on the
+ * backing conversation's own id, so this subscription receives them.
  * Optionally subscribes to typing indicators and exposes publishTyping for /app/typing/{id}.
  * Falls back silently if WebSocket auth is unavailable (polling remains active).
  */

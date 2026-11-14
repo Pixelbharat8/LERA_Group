@@ -4,123 +4,129 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { apiFetch } from "../../../../../lib/api";
 
+/**
+ * Teacher attendance — READ-ONLY view of what teachers punched themselves.
+ *
+ * There is no separate staff-attendance store. A staff member's own check-in
+ * (Staff → Attendance → POST /api/attendance/mark → AttendanceService.markSelfAttendance)
+ * is saved in attendance_records with student_id = marked_by = the staff member's USER id.
+ * Those rows are readable per user at GET /api/attendance/student/{userId}; there is no
+ * endpoint for an admin to mark attendance on a staff member's behalf.
+ *
+ * This page used to GET /api/attendance?date= (the student list; `date` is ignored) and POST
+ * /api/attendance with a `userId` the entity does not have, so nothing listed and every mark
+ * failed. It now only shows the self-marked rows and does not offer marking.
+ */
+
+interface SelfPunch {
+  id: string;
+  day: string; // yyyy-mm-dd of the punch (server local date)
+  checkInTime: string | null;
+  checkOutTime: string | null;
+  status: string;
+  notes: string;
+}
+
 interface TeacherAttendance {
   id: string;
   teacherId: string;
   teacherName: string;
   date: string;
-  checkInTime: string;
-  checkOutTime: string;
+  checkInTime: string | null;
+  checkOutTime: string | null;
   status: string;
   notes: string;
 }
 
+interface TeacherRow {
+  id: string;
+  name: string;
+  /** null = this teacher's records could not be read (e.g. outside the caller's centre). */
+  punches: SelfPunch[] | null;
+}
+
+/** yyyy-mm-dd of the LOCAL calendar day (toISOString() is UTC and is a day behind in UTC+7 mornings). */
+const localDateStr = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/** The API returns zone-less LocalDateTime strings ("2026-11-14T08:05:00"); read them as written. */
+const dayOf = (v: unknown): string => (typeof v === "string" && v.length >= 10 ? v.substring(0, 10) : "");
+const timeOf = (v: string | null): string => (v && v.length >= 16 ? v.substring(11, 16) : "-");
+
 export default function TeacherAttendancePage() {
-  const [attendance, setAttendance] = useState<TeacherAttendance[]>([]);
+  const [teachers, setTeachers] = useState<TeacherRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().substring(0, 10));
+  const [loadError, setLoadError] = useState("");
+  const [selectedDate, setSelectedDate] = useState(localDateStr(new Date()));
   const [filterStatus, setFilterStatus] = useState("all");
 
   useEffect(() => {
     fetchAttendance();
-  }, [selectedDate]);
+  }, []);
 
   const fetchAttendance = async () => {
     setLoading(true);
+    setLoadError("");
     try {
-      // Fetch all users first to get teachers
-      let teachers: any[] = [];
-      let usersMap: { [key: string]: any } = {};
-      
-      try {
-        const users = await apiFetch("/api/users");
-        const userList = Array.isArray(users) ? users : [];
-        userList.forEach((u: any) => {
-          usersMap[u.id] = u;
-        });
-        // Filter only teachers
-        teachers = userList.filter((u: any) => u.roleName === "TEACHER");
-      } catch (err) {
-        console.error("Error fetching users:", err);
-      }
+      const users: any = await apiFetch("/api/users");
+      const userList: any[] = Array.isArray(users) ? users : Array.isArray(users?.content) ? users.content : [];
+      const teacherUsers = userList.filter((u: any) => String(u.roleName || "").toUpperCase() === "TEACHER");
 
-      // Fetch attendance records from the attendance service
-      let attendanceMap: { [key: string]: any } = {};
-      
-      try {
-        const attendanceData = await apiFetch(`/api/attendance?date=${selectedDate}`);
-        (Array.isArray(attendanceData) ? attendanceData : []).forEach((a: any) => {
-          const date = a.date ? a.date.toString().substring(0, 10) : null;
-          if (date === selectedDate) {
-            attendanceMap[a.userId] = a;
-          }
-        });
-      } catch (err) {
-        console.error("Error fetching attendance:", err);
+      // One read per teacher (no bulk staff endpoint exists), a few at a time.
+      const rows: TeacherRow[] = [];
+      const CHUNK = 6;
+      for (let i = 0; i < teacherUsers.length; i += CHUNK) {
+        const part = await Promise.all(
+          teacherUsers.slice(i, i + CHUNK).map(async (t: any): Promise<TeacherRow> => {
+            const id = String(t.id);
+            const name = t.fullname || t.email || id;
+            try {
+              const data: any = await apiFetch(`/api/attendance/student/${encodeURIComponent(id)}`, {}, { silent: true });
+              const list: any[] = Array.isArray(data) ? data : [];
+              const punches = list
+                // Self-marked rows only: marked by the teacher themself.
+                .filter((a) => a && String(a.studentId) === id && String(a.markedBy) === id)
+                .map((a): SelfPunch => ({
+                  id: String(a.id),
+                  day: dayOf(a.checkInTime) || dayOf(a.createdAt),
+                  checkInTime: typeof a.checkInTime === "string" ? a.checkInTime : null,
+                  checkOutTime: typeof a.checkOutTime === "string" ? a.checkOutTime : null,
+                  status: String(a.status || "").toUpperCase(),
+                  notes: typeof a.notes === "string" ? a.notes : "",
+                }));
+              return { id, name, punches };
+            } catch {
+              return { id, name, punches: null };
+            }
+          })
+        );
+        rows.push(...part);
       }
-
-      // Create attendance records for all teachers
-      const attendanceRecords = teachers.map((teacher: any) => {
-        const record = attendanceMap[teacher.id];
-        return {
-          id: record?.id || teacher.id,
-          teacherId: teacher.id,
-          teacherName: teacher.fullname || teacher.email,
-          date: selectedDate,
-          checkInTime: record?.checkInTime || null,
-          checkOutTime: record?.checkOutTime || null,
-          status: record?.status || "NOT_MARKED",
-          notes: record?.notes || ""
-        };
-      });
-      
-      setAttendance(attendanceRecords);
-    } catch (err) {
-      console.error("Error fetching attendance:", err);
-      setAttendance([]);
+      setTeachers(rows);
+    } catch (err: any) {
+      console.error("Error fetching teacher attendance:", err);
+      setTeachers([]);
+      setLoadError(err?.message || "Could not load the teacher list.");
     } finally {
       setLoading(false);
     }
   };
 
-  const markAttendance = async (teacherId: string, status: string) => {
-    try {
-      await apiFetch("/api/attendance", {
-        method: "POST",
-        body: JSON.stringify({
-          userId: teacherId,
-          date: selectedDate,
-          status: status,
-          checkInTime: status === "PRESENT" || status === "LATE" ? new Date().toISOString() : null,
-          notes: status === "LATE" ? "Marked late" : ""
-        })
-      });
-      fetchAttendance();
-    } catch (err) {
-      console.error("Error marking attendance:", err);
-      alert("Error marking attendance");
-    }
-  };
-
-  const markAllPresent = async () => {
-    try {
-      const unmarked = attendance.filter(a => a.status === "NOT_MARKED");
-      for (const record of unmarked) {
-        await apiFetch("/api/attendance", {
-          method: "POST",
-          body: JSON.stringify({
-            userId: record.teacherId,
-            date: selectedDate,
-            status: "PRESENT",
-            checkInTime: new Date().toISOString()
-          })
-        });
-      }
-      fetchAttendance();
-    } catch (err) {
-      console.error("Error marking all present:", err);
-    }
-  };
+  // One row per teacher for the selected day, from their own punches. A teacher with no punch
+  // is "NOT_MARKED" — that is not the same as absent, and is not shown as such.
+  const attendance: TeacherAttendance[] = teachers.map((t) => {
+    const record = t.punches?.find((p) => p.day === selectedDate);
+    return {
+      id: record?.id || t.id,
+      teacherId: t.id,
+      teacherName: t.name,
+      date: selectedDate,
+      checkInTime: record?.checkInTime ?? null,
+      checkOutTime: record?.checkOutTime ?? null,
+      status: t.punches === null ? "UNAVAILABLE" : record ? record.status || "PRESENT" : "NOT_MARKED",
+      notes: record?.notes || "",
+    };
+  });
 
   const filteredAttendance = attendance.filter(a => 
     filterStatus === "all" || a.status === filterStatus
@@ -138,7 +144,8 @@ export default function TeacherAttendancePage() {
       case "CANCELLED":
         return "bg-gray-100 text-gray-800";
       case "NOT_MARKED":
-        return "bg-orange-100 text-orange-800";
+      case "UNAVAILABLE":
+        return "bg-gray-100 text-gray-600";
       default:
         return "bg-blue-100 text-blue-800";
     }
@@ -157,7 +164,7 @@ export default function TeacherAttendancePage() {
             <span className="text-gray-900">Teacher Attendance</span>
           </div>
           <h1 className="text-3xl font-bold text-gray-900">👨‍🏫 Teacher Attendance</h1>
-          <p className="text-gray-500">Track daily teacher attendance and punctuality</p>
+          <p className="text-gray-500">Teachers&apos; own daily check-ins (read-only)</p>
         </div>
       </div>
 
@@ -185,20 +192,31 @@ export default function TeacherAttendancePage() {
               <option value="PRESENT">Present</option>
               <option value="ABSENT">Absent</option>
               <option value="LATE">Late</option>
-              <option value="COMPLETED">Completed Session</option>
+              <option value="NOT_MARKED">No check-in</option>
             </select>
           </div>
 
           <div className="flex-1"></div>
 
           <button
-            onClick={markAllPresent}
-            className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors"
+            onClick={() => fetchAttendance()}
+            className="px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
           >
-            ✅ Mark All Present
+            ↻ Refresh
           </button>
         </div>
       </div>
+
+      <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 text-sm text-blue-900">
+        Staff attendance is <strong>self-marked</strong>: each teacher checks in and out from{" "}
+        <strong>Staff → Attendance</strong>. There is no way for an admin to mark or change a teacher&apos;s
+        attendance, so this page only shows what teachers recorded themselves. &quot;No check-in&quot; means
+        nothing was recorded for that day — it does not mean the teacher was absent.
+      </div>
+
+      {loadError && (
+        <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-700">{loadError}</div>
+      )}
 
       {/* Summary Stats */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
@@ -207,7 +225,7 @@ export default function TeacherAttendancePage() {
             <div className="w-12 h-12 bg-blue-100 rounded-lg flex items-center justify-center text-2xl">👥</div>
             <div>
               <p className="text-2xl font-bold text-gray-900">{attendance.length}</p>
-              <p className="text-sm text-gray-500">Total Records</p>
+              <p className="text-sm text-gray-500">Teachers</p>
             </div>
           </div>
         </div>
@@ -226,12 +244,12 @@ export default function TeacherAttendancePage() {
 
         <div className="bg-white rounded-xl shadow-sm p-6">
           <div className="flex items-center gap-4">
-            <div className="w-12 h-12 bg-red-100 rounded-lg flex items-center justify-center text-2xl">❌</div>
+            <div className="w-12 h-12 bg-gray-100 rounded-lg flex items-center justify-center text-2xl">➖</div>
             <div>
               <p className="text-2xl font-bold text-gray-900">
-                {attendance.filter(a => a.status === "ABSENT").length}
+                {attendance.filter(a => a.status === "NOT_MARKED").length}
               </p>
-              <p className="text-sm text-gray-500">Absent</p>
+              <p className="text-sm text-gray-500">No check-in</p>
             </div>
           </div>
         </div>
@@ -252,7 +270,7 @@ export default function TeacherAttendancePage() {
       {/* Attendance Table */}
       <div className="bg-white rounded-xl shadow-sm overflow-hidden">
         <div className="px-6 py-4 border-b border-gray-200">
-          <h2 className="text-lg font-bold text-gray-900">Attendance Records - {selectedDate}</h2>
+          <h2 className="text-lg font-bold text-gray-900">Self-marked check-ins - {selectedDate}</h2>
         </div>
         
         {loading ? (
@@ -269,14 +287,14 @@ export default function TeacherAttendancePage() {
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Check In</th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Check Out</th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Actions</th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Notes</th>
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
                 {filteredAttendance.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="px-6 py-12 text-center text-gray-500">
-                      No attendance records found for {selectedDate}
+                      {attendance.length === 0 ? "No teachers found." : `No teachers match this filter for ${selectedDate}.`}
                       <div className="mt-4">
                         <button
                           onClick={() => fetchAttendance()}
@@ -303,40 +321,17 @@ export default function TeacherAttendancePage() {
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-gray-500">{record.date}</td>
                       <td className="px-6 py-4 whitespace-nowrap text-gray-500">
-                        {record.checkInTime ? new Date(record.checkInTime).toLocaleTimeString() : "-"}
+                        {timeOf(record.checkInTime)}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-gray-500">
-                        {record.checkOutTime ? new Date(record.checkOutTime).toLocaleTimeString() : "-"}
+                        {timeOf(record.checkOutTime)}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
                         <span className={`px-2 py-1 text-xs rounded-full ${getStatusColor(record.status)}`}>
-                          {record.status}
+                          {record.status === "NOT_MARKED" ? "No check-in" : record.status === "UNAVAILABLE" ? "Could not load" : record.status}
                         </span>
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        {/* Always allow setting/changing status — the active one is highlighted.
-                            "Edit" is just re-marking; markAttendance upserts for teacher+date. */}
-                        <div className="flex gap-2">
-                          <button
-                            onClick={() => markAttendance(record.teacherId, "PRESENT")}
-                            className={`px-2 py-1 rounded text-xs ${record.status === "PRESENT" ? "bg-green-600 text-white" : "bg-green-100 text-green-700 hover:bg-green-200"}`}
-                          >
-                            Present
-                          </button>
-                          <button
-                            onClick={() => markAttendance(record.teacherId, "ABSENT")}
-                            className={`px-2 py-1 rounded text-xs ${record.status === "ABSENT" ? "bg-red-600 text-white" : "bg-red-100 text-red-700 hover:bg-red-200"}`}
-                          >
-                            Absent
-                          </button>
-                          <button
-                            onClick={() => markAttendance(record.teacherId, "LATE")}
-                            className={`px-2 py-1 rounded text-xs ${record.status === "LATE" ? "bg-yellow-500 text-white" : "bg-yellow-100 text-yellow-700 hover:bg-yellow-200"}`}
-                          >
-                            Late
-                          </button>
-                        </div>
-                      </td>
+                      <td className="px-6 py-4 text-sm text-gray-500">{record.notes || "-"}</td>
                     </tr>
                   ))
                 )}
@@ -344,29 +339,6 @@ export default function TeacherAttendancePage() {
             </table>
           </div>
         )}
-      </div>
-
-      {/* Info Box */}
-      <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-6">
-        <h3 className="text-lg font-bold text-yellow-900 mb-3">📝 About Teacher Attendance</h3>
-        <div className="text-sm text-yellow-800 space-y-2">
-          <p>
-            <strong>Teacher Attendance</strong> tracks daily attendance (check-in/check-out) for all teaching staff.
-          </p>
-          <p>
-            This is different from <strong>Teaching Sessions</strong> which track actual class sessions taught.
-          </p>
-          <p className="mt-4">
-            <strong>Features:</strong>
-          </p>
-          <ul className="list-disc list-inside space-y-1 ml-4">
-            <li>Mark daily attendance (Present/Absent/Late)</li>
-            <li>Track check-in and check-out times</li>
-            <li>Generate monthly attendance reports</li>
-            <li>Calculate punctuality metrics</li>
-            <li>Link to payroll deductions for absences</li>
-          </ul>
-        </div>
       </div>
     </div>
   );

@@ -176,16 +176,32 @@ export default function StaffProfilePage() {
 
       // Fetch attendance records
       const userId = staffData?.userId || staffId;
-      const attendanceData = await apiFetch(`/api/attendance?userId=${userId}`).catch(() => []);
-      const sortedAttendance = Array.isArray(attendanceData) 
-        ? attendanceData.sort((a: AttendanceRecord, b: AttendanceRecord) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 30)
-        : [];
+      // There is no separate staff-attendance store: a staff member's own check-in (Staff →
+      // Attendance → POST /api/attendance/mark) is saved in attendance_records with
+      // student_id = marked_by = their USER id, readable at /api/attendance/student/{userId}.
+      // The old call (/api/attendance?userId=) used a parameter the endpoint does not declare,
+      // so it returned the caller's centre-wide STUDENT attendance (or a Page) and showed that
+      // as this person's record. Keep only rows this user marked for themself.
+      const attendanceData = await apiFetch(`/api/attendance/student/${encodeURIComponent(String(userId))}`, {}, { silent: true }).catch(() => []);
+      const sortedAttendance: AttendanceRecord[] = (Array.isArray(attendanceData) ? attendanceData : [])
+        .filter((a: any) => a && String(a.studentId) === String(userId) && String(a.markedBy) === String(userId))
+        .map((a: any) => ({
+          id: String(a.id),
+          // Zone-less LocalDateTime strings ("2026-11-14T08:05:00") — read as written.
+          date: String(a.checkInTime || a.createdAt || "").substring(0, 10),
+          status: String(a.status || "").toUpperCase(),
+          checkInTime: typeof a.checkInTime === "string" ? a.checkInTime.substring(11, 16) : undefined,
+          checkOutTime: typeof a.checkOutTime === "string" ? a.checkOutTime.substring(11, 16) : undefined,
+          notes: a.notes || undefined,
+        }))
+        .sort((a: AttendanceRecord, b: AttendanceRecord) => b.date.localeCompare(a.date))
+        .slice(0, 30);
       setAttendance(sortedAttendance);
 
       // Calculate attendance stats
       const presentCount = sortedAttendance.filter((a: AttendanceRecord) => a.status === "PRESENT").length;
       const leaveCount = sortedAttendance.filter((a: AttendanceRecord) => a.status === "LEAVE" || a.status === "APPROVED").length;
-      const totalDays = sortedAttendance.length || 1;
+      const totalDays = sortedAttendance.length;
       
       // Fetch payroll records
       const payrollData = await apiFetch(`/api/payroll/user/${userId}`).catch(() => []);
@@ -298,8 +314,9 @@ export default function StaffProfilePage() {
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-green-100 rounded-lg flex items-center justify-center text-xl">📈</div>
             <div>
-              <p className="text-2xl font-bold text-gray-900">{stats.attendanceRate}%</p>
-              <p className="text-xs text-gray-500">Attendance Rate</p>
+              {/* Not a rate: only days the person checked in for exist, so there is no denominator. */}
+              <p className="text-2xl font-bold text-gray-900">{stats.totalWorkDays}</p>
+              <p className="text-xs text-gray-500">Self check-ins (last 30)</p>
             </div>
           </div>
         </div>
@@ -308,7 +325,7 @@ export default function StaffProfilePage() {
             <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center text-xl">📅</div>
             <div>
               <p className="text-2xl font-bold text-gray-900">{stats.presentDays}/{stats.totalWorkDays}</p>
-              <p className="text-xs text-gray-500">Days Present</p>
+              <p className="text-xs text-gray-500">Marked present / check-ins</p>
             </div>
           </div>
         </div>
@@ -405,8 +422,12 @@ export default function StaffProfilePage() {
 
           {activeTab === "attendance" && (
             <div className="space-y-4">
+              <p className="text-sm text-gray-500">
+                Staff attendance is self-marked from Staff → Attendance. These are this person&apos;s own check-ins;
+                a day with no row means nothing was recorded, not that they were absent.
+              </p>
               {attendance.length === 0 ? (
-                <div className="text-center py-8 text-gray-500">No attendance records found</div>
+                <div className="text-center py-8 text-gray-500">No self-marked check-ins found</div>
               ) : (
               <table className="min-w-full">
                 <thead className="bg-gray-50">
@@ -421,7 +442,7 @@ export default function StaffProfilePage() {
                 <tbody className="divide-y divide-gray-200">
                   {attendance.map((a, idx) => (
                     <tr key={a.id || idx} className="hover:bg-gray-50">
-                      <td className="px-4 py-3">{new Date(a.date).toLocaleDateString()}</td>
+                      <td className="px-4 py-3">{a.date || "-"}</td>
                       <td className="px-4 py-3">
                         <span className={`px-2 py-1 text-xs rounded-full ${
                           a.status === "PRESENT" ? "bg-green-100 text-green-800" : 

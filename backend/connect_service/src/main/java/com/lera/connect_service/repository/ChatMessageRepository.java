@@ -24,8 +24,15 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, UUID> 
             @Param("convIds") Collection<UUID> convIds,
             @Param("q") String q);
     
-    @Query("SELECT cm FROM ChatMessage cm WHERE cm.leadId = :leadId AND cm.isRead = false")
-    List<ChatMessage> findUnreadMessages(UUID leadId);
+    /**
+     * Unread messages in a conversation that the reader did not send. Mark-as-read must never
+     * touch the reader's own outgoing messages — only the other side reading them makes them read.
+     * (isRead IS NULL is treated as unread, matching the unread counters in ChatController.)
+     */
+    @Query("SELECT cm FROM ChatMessage cm WHERE cm.leadId = :leadId "
+            + "AND (cm.isRead = false OR cm.isRead IS NULL) AND cm.deletedAt IS NULL "
+            + "AND cm.senderId IS NOT NULL AND cm.senderId <> :readerId")
+    List<ChatMessage> findUnreadMessagesNotSentBy(@Param("leadId") UUID leadId, @Param("readerId") UUID readerId);
     
     List<ChatMessage> findBySentAtBetween(LocalDateTime start, LocalDateTime end);
 }

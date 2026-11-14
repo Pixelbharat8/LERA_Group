@@ -4,39 +4,49 @@ import { useState, useEffect } from "react";
 import Cookies from "js-cookie";
 import { apiFetch } from "@/lib/api";
 
+// Shapes mirror SocialController.toPostMap / toEventMap (flat fields, ISO date strings).
 interface Post {
   id: string;
-  author: {
-    id: string;
-    name: string;
-    avatar: string;
-    role: string;
-  };
-  content: string;
-  images?: string[];
-  likes: number;
-  comments: number;
-  shares: number;
-  isLiked: boolean;
-  timestamp: Date;
-  type: "announcement" | "achievement" | "event" | "general";
+  authorId?: string | null;
+  authorName?: string | null;
+  authorAvatar?: string | null;
+  content?: string | null;
+  imageUrl?: string | null;
+  likes?: number | null;
+  comments?: number | null;
+  shares?: number | null;
+  createdAt?: string | null;
 }
 
 interface Event {
   id: string;
-  title: string;
-  date: Date;
-  location: string;
-  attendees: number;
+  title?: string | null;
+  date?: string | null;
+  location?: string | null;
+  attendees?: number | null;
 }
+
+const parseDate = (value?: string | null): Date | null => {
+  if (!value) return null;
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
+const initialOf = (name?: string | null) => (name && name.trim() ? name.trim().charAt(0).toUpperCase() : "?");
 
 export default function SocialPage() {
   const [language, setLanguage] = useState("EN");
   const [posts, setPosts] = useState<Post[]>([]);
   const [events, setEvents] = useState<Event[]>([]);
   const [newPostContent, setNewPostContent] = useState("");
-  const [activeTab, setActiveTab] = useState<"feed" | "events" | "achievements">("feed");
+  const [activeTab, setActiveTab] = useState<"feed" | "events">("feed");
   const [isLoading, setIsLoading] = useState(true);
+  // The backend keeps a plain like counter with no per-user record, so a like cannot be
+  // undone or remembered across reloads. Track only what this session has liked, to stop
+  // the same click being counted twice.
+  const [likedThisSession, setLikedThisSession] = useState<Set<string>>(new Set());
+  const [postError, setPostError] = useState("");
+  const [isPosting, setIsPosting] = useState(false);
 
   useEffect(() => {
     const savedLang = Cookies.get("language");
@@ -75,53 +85,48 @@ export default function SocialPage() {
   };
 
   const handleLike = async (postId: string) => {
-    setPosts(prev => prev.map(post => 
-      post.id === postId 
-        ? { ...post, isLiked: !post.isLiked, likes: post.isLiked ? post.likes - 1 : post.likes + 1 }
-        : post
-    ));
-    
+    if (likedThisSession.has(postId)) return;
+    setLikedThisSession(prev => new Set(prev).add(postId));
     try {
-      await apiFetch(`/api/social/posts/${postId}/like`, { method: "POST" });
+      const res: any = await apiFetch(`/api/social/posts/${postId}/like`, { method: "POST" });
+      const likes = typeof res?.likes === "number" ? res.likes : null;
+      setPosts(prev => prev.map(post =>
+        post.id === postId ? { ...post, likes: likes ?? (post.likes ?? 0) + 1 } : post
+      ));
     } catch {
-      // Already updated optimistically
+      // The like was not recorded — let the user try again.
+      setLikedThisSession(prev => {
+        const next = new Set(prev);
+        next.delete(postId);
+        return next;
+      });
     }
   };
 
   const handleCreatePost = async () => {
-    if (!newPostContent.trim()) return;
-
-    const newPost: Post = {
-      id: Date.now().toString(),
-      author: {
-        id: "me",
-        name: "You",
-        avatar: "Y",
-        role: "Student"
-      },
-      content: newPostContent,
-      likes: 0,
-      comments: 0,
-      shares: 0,
-      isLiked: false,
-      timestamp: new Date(),
-      type: "general"
-    };
-
-    setPosts(prev => [newPost, ...prev]);
-    setNewPostContent("");
-
+    const content = newPostContent.trim();
+    if (!content || isPosting) return;
+    setIsPosting(true);
+    setPostError("");
     try {
-      await apiFetch("/api/social/posts", {
+      // The server sets the author from the signed-in user; show what it actually saved.
+      const created: any = await apiFetch("/api/social/posts", {
         method: "POST",
-        body: JSON.stringify({ content: newPostContent })
+        body: JSON.stringify({ content })
       });
-    } catch {
-      // Already added optimistically
+      if (created?.id) setPosts(prev => [created as Post, ...prev]);
+      else await fetchPosts();
+      setNewPostContent("");
+    } catch (e: any) {
+      setPostError(e?.message || (language === "VI" ? "Không đăng được bài viết." : "Could not publish the post."));
+    } finally {
+      setIsPosting(false);
     }
   };
 
-  const formatTime = (date: Date) => {
+  const formatTime = (value?: string | null) => {
+    const date = parseDate(value);
+    if (!date) return "";
     const now = new Date();
     const diff = now.getTime() - date.getTime();
     const minutes = Math.floor(diff / 60000);
@@ -133,25 +138,6 @@ export default function SocialPage() {
     if (hours < 24) return `${hours}h ${language === "VI" ? "trước" : "ago"}`;
     if (days < 7) return `${days}d ${language === "VI" ? "trước" : "ago"}`;
     return date.toLocaleDateString();
-  };
-
-  const getPostTypeStyle = (type: Post["type"]) => {
-    switch (type) {
-      case "announcement": return "border-l-4 border-l-blue-500";
-      case "achievement": return "border-l-4 border-l-yellow-500";
-      case "event": return "border-l-4 border-l-green-500";
-      default: return "";
-    }
-  };
-
-  const getPostTypeBadge = (type: Post["type"]) => {
-    const badges = {
-      announcement: { label: language === "VI" ? "Thông báo" : "Announcement", color: "bg-blue-100 text-blue-700" },
-      achievement: { label: language === "VI" ? "Thành tích" : "Achievement", color: "bg-yellow-100 text-yellow-700" },
-      event: { label: language === "VI" ? "Sự kiện" : "Event", color: "bg-green-100 text-green-700" },
-      general: { label: "", color: "" }
-    };
-    return badges[type];
   };
 
   return (
@@ -172,8 +158,7 @@ export default function SocialPage() {
       <div className="flex gap-4 mb-6 border-b border-gray-200">
         {[
           { id: "feed", label: language === "VI" ? "Bảng tin" : "Feed", icon: "📰" },
-          { id: "events", label: language === "VI" ? "Sự kiện" : "Events", icon: "📅" },
-          { id: "achievements", label: language === "VI" ? "Thành tích" : "Achievements", icon: "🏆" }
+          { id: "events", label: language === "VI" ? "Sự kiện" : "Events", icon: "📅" }
         ].map(tab => (
           <button
             key={tab.id}
@@ -223,12 +208,13 @@ export default function SocialPage() {
                       </div>
                       <button
                         onClick={handleCreatePost}
-                        disabled={!newPostContent.trim()}
+                        disabled={!newPostContent.trim() || isPosting}
                         className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-300 disabled:cursor-not-allowed transition-colors"
                       >
                         {language === "VI" ? "Đăng" : "Post"}
                       </button>
                     </div>
+                    {postError && <p className="mt-2 text-sm text-red-600">{postError}</p>}
                   </div>
                 </div>
               </div>
@@ -239,40 +225,34 @@ export default function SocialPage() {
                   {language === "VI" ? "Đang tải..." : "Loading..."}
                 </div>
               ) : (
-                posts.map(post => (
+                posts.length === 0 ? (
+                <div className="text-center py-8 text-gray-500">
+                  {language === "VI" ? "Chưa có bài đăng nào." : "No posts yet."}
+                </div>
+                ) : posts.map(post => (
                   <div
                     key={post.id}
-                    className={`bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden ${getPostTypeStyle(post.type)}`}
+                    className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden"
                   >
                     <div className="p-4">
                       {/* Post Header */}
                       <div className="flex items-start justify-between">
                         <div className="flex gap-3">
-                          <div className={`w-10 h-10 rounded-full flex items-center justify-center text-white font-medium ${
-                            post.author.role === "Official" ? "bg-blue-600" :
-                            post.author.role === "Teacher" ? "bg-green-600" :
-                            post.author.role === "Organization" ? "bg-purple-600" :
-                            "bg-gray-500"
-                          }`}>
-                            {post.author.avatar}
+                          <div className="w-10 h-10 rounded-full flex items-center justify-center text-white font-medium bg-gray-500 overflow-hidden">
+                            {post.authorAvatar && /^(https?:)?\//.test(post.authorAvatar) ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={post.authorAvatar} alt="" className="w-full h-full object-cover" />
+                            ) : (
+                              initialOf(post.authorName)
+                            )}
                           </div>
                           <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-medium text-gray-900">{post.author.name}</span>
-                              {post.author.role !== "Student" && (
-                                <span className="px-2 py-0.5 text-xs bg-gray-100 text-gray-600 rounded-full">
-                                  {post.author.role}
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-sm text-gray-500">{formatTime(post.timestamp)}</p>
+                            <span className="font-medium text-gray-900">
+                              {post.authorName || (language === "VI" ? "Không rõ tác giả" : "Unknown author")}
+                            </span>
+                            <p className="text-sm text-gray-500">{formatTime(post.createdAt)}</p>
                           </div>
                         </div>
-                        {getPostTypeBadge(post.type).label && (
-                          <span className={`px-2 py-1 text-xs rounded-full ${getPostTypeBadge(post.type).color}`}>
-                            {getPostTypeBadge(post.type).label}
-                          </span>
-                        )}
                       </div>
 
                       {/* Post Content */}
@@ -283,20 +263,22 @@ export default function SocialPage() {
                         <div className="flex gap-4">
                           <button
                             onClick={() => handleLike(post.id)}
+                            disabled={likedThisSession.has(post.id)}
+                            title={language === "VI" ? "Thích" : "Like"}
                             className={`flex items-center gap-1 text-sm transition-colors ${
-                              post.isLiked ? "text-red-500" : "text-gray-500 hover:text-red-500"
+                              likedThisSession.has(post.id) ? "text-red-500 cursor-default" : "text-gray-500 hover:text-red-500"
                             }`}
                           >
-                            <span>{post.isLiked ? "❤️" : "🤍"}</span>
-                            <span>{post.likes}</span>
+                            <span>👍</span>
+                            <span>{post.likes ?? 0}</span>
                           </button>
                           <span className="flex items-center gap-1 text-sm text-gray-500" title="Comments">
                             <span>💬</span>
-                            <span>{post.comments}</span>
+                            <span>{post.comments ?? 0}</span>
                           </span>
                           <span className="flex items-center gap-1 text-sm text-gray-500" title="Shares">
                             <span>🔄</span>
-                            <span>{post.shares}</span>
+                            <span>{post.shares ?? 0}</span>
                           </span>
                         </div>
                       </div>
@@ -309,45 +291,34 @@ export default function SocialPage() {
 
           {activeTab === "events" && (
             <div className="space-y-4">
-              {events.map(event => (
+              {events.length === 0 && (
+                <div className="text-center py-8 text-gray-500">
+                  {language === "VI" ? "Chưa có sự kiện nào." : "No events yet."}
+                </div>
+              )}
+              {events.map(event => {
+                const eventDate = parseDate(event.date);
+                return (
                 <div key={event.id} className="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
                   <div className="flex gap-4">
                     <div className="w-16 h-16 bg-blue-100 rounded-xl flex flex-col items-center justify-center text-blue-600">
                       <span className="text-sm font-medium">
-                        {event.date.toLocaleDateString(language === "VI" ? "vi-VN" : "en-US", { month: "short" })}
+                        {eventDate ? eventDate.toLocaleDateString(language === "VI" ? "vi-VN" : "en-US", { month: "short" }) : ""}
                       </span>
-                      <span className="text-xl font-bold">{event.date.getDate()}</span>
+                      <span className="text-xl font-bold">{eventDate ? eventDate.getDate() : "—"}</span>
                     </div>
                     <div className="flex-1">
                       <h3 className="font-semibold text-gray-900">{event.title}</h3>
-                      <p className="text-sm text-gray-500 mt-1">📍 {event.location}</p>
-                      <p className="text-sm text-gray-500">👥 {event.attendees} {language === "VI" ? "người tham gia" : "attendees"}</p>
+                      {event.location && <p className="text-sm text-gray-500 mt-1">📍 {event.location}</p>}
+                      <p className="text-sm text-gray-500">👥 {event.attendees ?? 0} {language === "VI" ? "người tham gia" : "attendees"}</p>
                     </div>
                     <button className="px-4 py-2 h-fit bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors">
                       {language === "VI" ? "Tham gia" : "Join"}
                     </button>
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
-
-          {activeTab === "achievements" && (
-            <div className="space-y-4">
-              {posts.filter(p => p.type === "achievement").map(post => (
-                <div key={post.id} className="bg-gradient-to-r from-yellow-50 to-orange-50 rounded-xl shadow-sm border border-yellow-200 p-4">
-                  <div className="flex gap-3">
-                    <div className="w-12 h-12 bg-yellow-500 rounded-full flex items-center justify-center text-white text-2xl">
-                      🏆
-                    </div>
-                    <div>
-                      <h3 className="font-semibold text-gray-900">{post.author.name}</h3>
-                      <p className="text-sm text-gray-600 mt-1">{post.content}</p>
-                      <p className="text-xs text-gray-500 mt-2">{formatTime(post.timestamp)}</p>
-                    </div>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -377,18 +348,21 @@ export default function SocialPage() {
               {language === "VI" ? "Sự kiện sắp tới" : "Upcoming Events"}
             </h2>
             <div className="space-y-3">
-              {events.slice(0, 3).map(event => (
+              {events.slice(0, 3).map(event => {
+                const eventDate = parseDate(event.date);
+                return (
                 <div key={event.id} className="flex items-center gap-3 p-2 hover:bg-gray-50 rounded-lg transition-colors">
                   <div className="w-10 h-10 bg-blue-100 rounded-lg flex flex-col items-center justify-center text-blue-600 text-xs">
-                    <span className="font-bold">{event.date.getDate()}</span>
-                    <span>{event.date.toLocaleDateString(language === "VI" ? "vi-VN" : "en-US", { month: "short" })}</span>
+                    <span className="font-bold">{eventDate ? eventDate.getDate() : "—"}</span>
+                    <span>{eventDate ? eventDate.toLocaleDateString(language === "VI" ? "vi-VN" : "en-US", { month: "short" }) : ""}</span>
                   </div>
                   <div>
                     <p className="text-sm font-medium text-gray-900">{event.title}</p>
                     <p className="text-xs text-gray-500">{event.location}</p>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
