@@ -12,6 +12,7 @@ import { usePageContent } from "@/hooks/usePageContent";
 import { ENROLMENT_LEAD_CONTEXT } from "../../lib/english-centre-vertical-scope";
 
 interface Course {
+  id?: string;
   code: string;
   name: string;
   nameVi?: string;
@@ -69,13 +70,15 @@ function EnrollInner() {
   }, [presetCode]);
 
   // Capture the enrolment lead (shared by both "reserve" and "pay now").
-  const captureLead = async () => {
+  // paymentRef: the online order reference, so CRM staff can match this lead to its payment.
+  const captureLead = async (paymentRef?: string) => {
     const courseLabel = selected ? `${selected.name}${selected.price ? ` (${fmt(selected.price)}/mo)` : ""}` : form.courseCode || "—";
     const note =
       `[Online enrolment] Course: ${courseLabel}` +
       ` | Student: ${form.studentName.trim() || "—"}${form.studentAge ? `, age ${form.studentAge}` : ""}` +
       ` | Preferred start: ${form.startPref || "—"}` +
       (form.notes.trim() ? ` | Notes: ${form.notes.trim()}` : "") +
+      (paymentRef ? ` | Online payment ref: ${paymentRef}` : "") +
       ` | Consent: parental data-processing consent given ${new Date().toISOString()}`;
     await publicFetch("/api/public/leads", {
       method: "POST",
@@ -85,6 +88,7 @@ function EnrollInner() {
         parentEmail: form.email.trim() || undefined,
         studentName: form.studentName.trim() || undefined,
         studentAge: form.studentAge ? parseInt(form.studentAge, 10) : undefined,
+        interestedProgramId: selected?.id || undefined,
         preferredSchedule: form.startPref || undefined,
         notes: note,
         utmSource: ENROLMENT_LEAD_CONTEXT.utmSource,
@@ -103,19 +107,26 @@ function EnrollInner() {
     if (!selected?.price) return;
     setSubmitting(true);
     try {
-      await captureLead();
-      const res: any = await publicFetch("/api/public/payment/enrolment", {
-        method: "POST",
-        body: JSON.stringify({
-          courseCode: form.courseCode,
-          amount: selected.price,
-          studentName: form.studentName.trim(),
-          parentName: form.parentName.trim(),
-          phone: form.phone.trim(),
-          email: form.email.trim() || undefined,
-          locale: EN ? "en" : "vn",
-        }),
-      });
+      // Order first, so the lead note can carry its reference. If the order cannot be created the
+      // enquiry is still captured and the visitor gets the "reserve, pay later" confirmation.
+      let res: any = null;
+      try {
+        res = await publicFetch("/api/public/payment/enrolment", {
+          method: "POST",
+          body: JSON.stringify({
+            courseCode: form.courseCode,
+            amount: selected.price,
+            studentName: form.studentName.trim(),
+            parentName: form.parentName.trim(),
+            phone: form.phone.trim(),
+            email: form.email.trim() || undefined,
+            locale: EN ? "en" : "vn",
+          }),
+        });
+      } catch {
+        res = null;
+      }
+      await captureLead(res?.enabled && res?.txnRef ? res.txnRef : undefined);
       if (res?.enabled && res?.paymentUrl) {
         window.location.href = res.paymentUrl; // redirect to VNPay
         return;

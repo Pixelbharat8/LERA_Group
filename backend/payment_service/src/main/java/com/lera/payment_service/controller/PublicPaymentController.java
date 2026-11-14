@@ -114,18 +114,9 @@ public class PublicPaymentController {
 
         if (valid && txnRef != null) {
             EnrolmentOrder order = orderRepository.findByTxnRef(txnRef).orElse(null);
-            if (order != null && !"PAID".equals(order.getStatus())) {
-                order.setVnpResponseCode(params.get("vnp_ResponseCode"));
-                order.setVnpTransactionNo(params.get("vnp_TransactionNo"));
-                if (vnPayService.isSuccess(params)) {
-                    order.setStatus("PAID");
-                    order.setPaidAt(LocalDateTime.now());
-                    result = "success";
-                } else {
-                    order.setStatus("FAILED");
-                }
-                orderRepository.save(order);
-            } else if (order != null && "PAID".equals(order.getStatus())) {
+            if (order != null && "PAID".equals(order.getStatus())) {
+                result = "success";
+            } else if (order != null && applyGatewayResult(order, params)) {
                 result = "success";
             }
         } else {
@@ -133,9 +124,100 @@ public class PublicPaymentController {
             result = "invalid";
         }
 
+        // The result page does not trust ?status — it re-reads the order via /order/{reference}.
         URI redirect = URI.create(frontendUrl + "/enroll/result?status=" + result
                 + (txnRef != null ? "&ref=" + txnRef : ""));
         return ResponseEntity.status(HttpStatus.FOUND).location(redirect).build();
+    }
+
+    /**
+     * VNPay IPN — the server-to-server confirmation. This, not the browser redirect, is what makes a
+     * payment reliable: a payer who closes the tab after paying never hits /vnpay-return, and the
+     * order would otherwise stay PENDING forever. Must be registered as the IPN URL in the VNPay
+     * merchant portal. Responds with VNPay's RspCode contract; VNPay retries on anything but 00/02.
+     */
+    @GetMapping("/vnpay-ipn")
+    @PreAuthorize("permitAll()")
+    public ResponseEntity<Map<String, String>> vnpayIpn(@RequestParam Map<String, String> params) {
+        try {
+            if (!vnPayService.verifyReturn(params)) {
+                log.warn("VNPay IPN with invalid signature for txnRef={}", params.get("vnp_TxnRef"));
+                return ipn("97", "Invalid Checksum");
+            }
+            String txnRef = params.get("vnp_TxnRef");
+            EnrolmentOrder order = txnRef == null ? null : orderRepository.findByTxnRef(txnRef).orElse(null);
+            if (order == null) {
+                return ipn("01", "Order not Found");
+            }
+            if (!amountMatches(order, params.get("vnp_Amount"))) {
+                log.warn("VNPay IPN amount mismatch for txnRef={} (order {}, vnp_Amount {})",
+                        txnRef, order.getAmount(), params.get("vnp_Amount"));
+                return ipn("04", "Invalid Amount");
+            }
+            if ("PAID".equals(order.getStatus())) {
+                return ipn("02", "Order already confirmed");
+            }
+            applyGatewayResult(order, params);
+            return ipn("00", "Confirm Success");
+        } catch (Exception e) {
+            log.error("VNPay IPN processing failed", e);
+            return ipn("99", "Unknown error");
+        }
+    }
+
+    /**
+     * Public order status by reference, for the post-payment result page. Returns ONLY
+     * reference/status/amount — no payer details, since the reference travels in a URL.
+     */
+    @GetMapping("/order/{reference}")
+    @PreAuthorize("permitAll()")
+    public ResponseEntity<Map<String, Object>> orderStatus(@PathVariable("reference") String reference) {
+        EnrolmentOrder order = orderRepository.findByTxnRef(reference).orElse(null);
+        if (order == null) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "Order not found"));
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("reference", order.getTxnRef());
+        out.put("status", order.getStatus());
+        out.put("amount", order.getAmount());
+        return ResponseEntity.ok(out);
+    }
+
+    /**
+     * Record a signature-verified VNPay result on an order that is not yet PAID. Shared by the
+     * browser return and the IPN so the two cannot disagree. Returns true when the order is now PAID.
+     * A PAID order is never downgraded; a FAILED one can still become PAID (a retried payment).
+     */
+    private boolean applyGatewayResult(EnrolmentOrder order, Map<String, String> params) {
+        if ("PAID".equals(order.getStatus())) return true;
+        boolean paid = vnPayService.isSuccess(params) && amountMatches(order, params.get("vnp_Amount"));
+        order.setVnpResponseCode(params.get("vnp_ResponseCode"));
+        order.setVnpTransactionNo(params.get("vnp_TransactionNo"));
+        if (paid) {
+            order.setStatus("PAID");
+            order.setPaidAt(LocalDateTime.now());
+        } else {
+            order.setStatus("FAILED");
+        }
+        orderRepository.save(order);
+        return paid;
+    }
+
+    /** vnp_Amount is the order amount ×100. An order must never be confirmed for a different sum. */
+    private static boolean amountMatches(EnrolmentOrder order, String vnpAmount) {
+        if (order.getAmount() == null || vnpAmount == null) return false;
+        try {
+            return order.getAmount().multiply(BigDecimal.valueOf(100)).compareTo(new BigDecimal(vnpAmount.trim())) == 0;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    private static ResponseEntity<Map<String, String>> ipn(String code, String message) {
+        Map<String, String> body = new LinkedHashMap<>();
+        body.put("RspCode", code);
+        body.put("Message", message);
+        return ResponseEntity.ok(body);
     }
 
     // ---- helpers ----

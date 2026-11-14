@@ -555,6 +555,7 @@ function DashboardContent({ children }: { children: React.ReactNode }) {
           { name: `   ⚙️ ${t("feeRules")}`, href: "/dashboard/finance/fee-rules" },
           { name: `   🏷️ ${t("discounts")}`, href: "/dashboard/finance/discounts" },
           { name: `   💸 ${t("refunds")}`, href: "/dashboard/finance/refunds" },
+          { name: `   🧾 ${language === "VI" ? "Đơn thanh toán online" : "Online orders"}`, href: "/dashboard/finance/online-orders" },
           { name: `🎓 ${language === "VI" ? "Học bổng" : "Scholarships"}`, href: "/dashboard/finance/scholarships" },
           { name: `🎓 ${language === "VI" ? "HB cho học sinh" : "Student Scholarships"}`, href: "/dashboard/finance/student-scholarships" },
           { name: `💳 ${language === "VI" ? "Phương thức TT" : "Payment Methods"}`, href: "/dashboard/finance/payment-methods" },

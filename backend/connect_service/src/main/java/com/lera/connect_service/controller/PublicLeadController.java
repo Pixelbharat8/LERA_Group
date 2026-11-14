@@ -79,13 +79,13 @@ public class PublicLeadController {
                 ? req.getParentPhone().trim()
                 : "—";
         Lead lead = Lead.builder()
-                .centerId(req.getCenterId() != null ? req.getCenterId() : soleActiveCenterId())
+                .centerId(resolveCenterId(req.getCenterId()))
                 .parentName(stripTags(req.getParentName().trim()))
                 .parentPhone(phone)
                 .parentEmail(req.getParentEmail() != null ? req.getParentEmail().trim() : null)
                 .studentName(stripTags(req.getStudentName() != null ? req.getStudentName().trim() : null))
                 .studentAge(req.getStudentAge())
-                .interestedProgramId(req.getInterestedProgramId())
+                .interestedProgramId(knownProgramId(req.getInterestedProgramId()))
                 .preferredSchedule(stripTags(req.getPreferredSchedule()))
                 .notes(notes == null || notes.isBlank() ? null : stripTags(notes))
                 .status("NEW")
@@ -168,6 +168,33 @@ public class PublicLeadController {
             // Never fail lead capture over this: an unassigned lead is recoverable, a lost one is not.
             log.warn("Could not resolve the sole active centre for a public lead: {}", e.toString());
             return null;
+        }
+    }
+
+    /**
+     * The website forms now send the centre / programme the visitor picked. Both ids come from an
+     * anonymous caller and both columns carry foreign keys, so an id that does not exist would fail
+     * the insert and lose the enquiry. Keep an id only when it is real; otherwise fall back to the
+     * conservative rule above (centre) or to none (programme).
+     */
+    private UUID resolveCenterId(UUID requested) {
+        if (requested != null && exists("SELECT 1 FROM centers WHERE id = ? AND status = 'ACTIVE'", requested)) {
+            return requested;
+        }
+        return soleActiveCenterId();
+    }
+
+    private UUID knownProgramId(UUID requested) {
+        if (requested == null) return null;
+        return exists("SELECT 1 FROM course_programs WHERE id = ?", requested) ? requested : null;
+    }
+
+    private boolean exists(String sql, UUID id) {
+        try {
+            return !jdbc.queryForList(sql + " LIMIT 1", id).isEmpty();
+        } catch (Exception e) {
+            log.warn("Could not validate a public lead reference id: {}", e.toString());
+            return false;
         }
     }
 
