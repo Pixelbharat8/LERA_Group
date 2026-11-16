@@ -107,11 +107,12 @@ export default function CoursesPage() {
                 ageRange: course.ageRange || dbAgeRange || mapping?.ageRange,
                 imageUrl: course.imageUrl || course.image || mapping?.image || COURSE_IMAGES["default"],
                 color: course.color || mapping?.color || categoryColors[course.category] || categoryColors.default,
-                // Filter by AGE GROUP: prefer a real age-group from the API, else derive it from
-                // the record's ages, else the code mapping. (API category is a subject, e.g. ENGLISH.)
+                // Filter by AGE GROUP: a real age-group from the API, else the code mapping for the
+                // standard courses (LERA Teens is 11–14 and Conversation 10–99 in the DB, so deriving
+                // from ages put both under Kids), else derived from the record's ages.
                 category: ["kids", "teens", "adults"].includes(String(course.category).toLowerCase())
                   ? String(course.category).toLowerCase()
-                  : (course.ageFrom != null ? determineCategory(course.ageFrom, course.ageTo) : (mapping?.category || determineCategory(ageMin, ageMax))),
+                  : (mapping?.category || determineCategory(course.ageFrom ?? ageMin, course.ageTo ?? ageMax)),
                 price: course.price || course.tuitionFee,
                 duration: course.duration,
                 sessionsPerWeek: course.sessionsPerWeek,

@@ -20,6 +20,9 @@ function ResultInner() {
   // ?status= is only a hint — anyone can type it. The order record decides what we show.
   const [verdict, setVerdict] = useState<Verdict>(ref ? "checking" : status === "invalid" ? "invalid" : "failed");
 
+  // After about a minute of checking we stop; say so instead of claiming the page still updates.
+  const [gaveUp, setGaveUp] = useState(false);
+
   useEffect(() => {
     if (!ref) return;
     let cancelled = false;
@@ -41,6 +44,7 @@ function ResultInner() {
       }
       // The bank's confirmation can land a little after the redirect — re-check for about a minute.
       if (attempts < 12) timer = setTimeout(check, 5000);
+      else setGaveUp(true);
     };
     check();
     return () => {
@@ -50,7 +54,7 @@ function ResultInner() {
   }, [ref, status]);
 
   const ok = verdict === "paid";
-  const waiting = verdict === "checking" || verdict === "pending" || verdict === "unknown";
+  const waiting = !gaveUp && (verdict === "checking" || verdict === "pending" || verdict === "unknown");
   const icon = ok ? "🎉" : waiting ? "⏳" : verdict === "invalid" ? "⚠️" : "❌";
   const title = ok
     ? (EN ? "Payment successful" : "Thanh toán thành công")
@@ -71,8 +75,12 @@ function ResultInner() {
       ? (EN ? "One moment please." : "Vui lòng chờ trong giây lát.")
       : verdict === "pending"
         ? (EN
-            ? "Your payment has not been confirmed by the bank yet. This page updates automatically. If money was deducted and this does not change, please contact us with your reference."
-            : "Ngân hàng chưa xác nhận thanh toán của bạn. Trang này sẽ tự cập nhật. Nếu đã bị trừ tiền mà trạng thái không đổi, vui lòng liên hệ kèm mã tham chiếu.")
+            ? (gaveUp
+                ? "The bank has still not confirmed this payment. If money was deducted, please contact us with your reference and we will sort it out — do not pay again. If nothing was deducted, you can try again."
+                : "Your payment has not been confirmed by the bank yet. This page updates automatically. If money was deducted and this does not change, please contact us with your reference.")
+            : (gaveUp
+                ? "Ngân hàng vẫn chưa xác nhận thanh toán này. Nếu đã bị trừ tiền, vui lòng liên hệ kèm mã tham chiếu để được hỗ trợ — đừng thanh toán lại. Nếu chưa bị trừ tiền, bạn có thể thử lại."
+                : "Ngân hàng chưa xác nhận thanh toán của bạn. Trang này sẽ tự cập nhật. Nếu đã bị trừ tiền mà trạng thái không đổi, vui lòng liên hệ kèm mã tham chiếu."))
         : verdict === "unknown"
           ? (EN
               ? "We could not reach our payment records. Please refresh this page in a moment, or contact us with your reference."

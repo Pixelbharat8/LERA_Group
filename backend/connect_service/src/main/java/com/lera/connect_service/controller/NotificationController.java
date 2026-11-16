@@ -110,7 +110,7 @@ public class NotificationController {
                 notification.getMessageVi(),
                 notification.getType(),
                 notification.getReferenceType(),
-                notification.getReferenceId(),
+                safeReferenceId(authUser, notification),
                 resolveCenterId(authUser, notification));
         // Honour caller-supplied "isRead" if it was set.
         if (notification.getIsRead() != null && notification.getIsRead()) {
@@ -119,6 +119,27 @@ public class NotificationController {
             notificationRepository.save(saved);
         }
         return ResponseEntity.ok(saved);
+    }
+
+    /**
+     * Two reference types carry meaning the reader trusts, so a caller must not be able to set
+     * them freely: MESSAGE_SENDER names who sent a message (shown as the sender, and listed in
+     * that person's Sent tab) and broadcast_log is a broadcast's history row. Without this a
+     * parent could post a message that displays as coming from the CEO.
+     */
+    static UUID safeReferenceId(AuthUser authUser, Notification n) {
+        String refType = n.getReferenceType();
+        if (refType == null) {
+            return n.getReferenceId();
+        }
+        if (MessageController.SENDER_REFERENCE.equalsIgnoreCase(refType)) {
+            return ConnectSecurity.requireUserId(authUser);
+        }
+        if (BroadcastController.LOG_REFERENCE_TYPE.equalsIgnoreCase(refType)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "Reserved reference type");
+        }
+        return n.getReferenceId();
     }
 
     /**
@@ -162,7 +183,7 @@ public class NotificationController {
             saved.add(notificationService.createNotification(
                     n.getUserId(), n.getTitle(), n.getTitleVi(),
                     n.getMessage(), n.getMessageVi(),
-                    n.getType(), n.getReferenceType(), n.getReferenceId(),
+                    n.getType(), n.getReferenceType(), safeReferenceId(authUser, n),
                     resolveCenterId(authUser, n)));
         }
         return ResponseEntity.ok(saved);

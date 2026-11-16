@@ -126,8 +126,10 @@ export default function TrialsPage() {
         body: JSON.stringify(body || {}),
       });
       await fetchAll();
+      return true;
     } catch (e: any) {
       setError(e?.message || "Action failed");
+      return false;
     }
   }
 
@@ -141,8 +143,8 @@ export default function TrialsPage() {
   // the lead is still marked CONVERTED, and both this page and the lead say no student is linked.
   async function convertWith(t: TrialSession, studentId: string | null) {
     setUnlinkedLeadId(null);
-    await action(t.id, "convert", studentId ? { convertedStudentId: studentId } : {});
-    if (!studentId) setUnlinkedLeadId(t.leadId);
+    const done = await action(t.id, "convert", studentId ? { convertedStudentId: studentId } : {});
+    if (done && !studentId) setUnlinkedLeadId(t.leadId);
   }
 
   const fmt = (s: string) => {

@@ -40,6 +40,10 @@ export default function LeraConnectPage() {
   const [groups, setGroups] = useState<Group[]>([]);
   const [activeConversation, setActiveConversation] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  // The poll runs from an interval that does not re-subscribe on every message, so it must read
+  // the current list through a ref — a stale copy made it re-mark read and refetch on every tick.
+  const messagesRef = useRef<Message[]>([]);
+  messagesRef.current = messages;
   const [newMessage, setNewMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [messagesLoading, setMessagesLoading] = useState(false);
@@ -596,9 +600,9 @@ export default function LeraConnectPage() {
       void loadReactions(conversationId, processedMsgs.slice(-30).map((m) => m.id));
 
       // Only update if messages changed
-      if (JSON.stringify(processedMsgs.map(m => m.id)) !== JSON.stringify(messages.map(m => m.id))) {
+      if (JSON.stringify(processedMsgs.map(m => m.id)) !== JSON.stringify(messagesRef.current.map(m => m.id))) {
         setMessages(processedMsgs);
-        const knownIds = new Set(messages.map((m) => m.id));
+        const knownIds = new Set(messagesRef.current.map((m) => m.id));
         if (processedMsgs.some((m) => !m.isMine && !knownIds.has(m.id))) {
           void markConversationRead(conversationId);
         }

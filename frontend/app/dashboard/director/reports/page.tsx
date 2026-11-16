@@ -106,7 +106,8 @@ export default function DirectorReportsPage() {
       const result = await apiFetch("/api/reports/generate", {
         method: "POST",
         body: JSON.stringify({
-          type: typeOf(report) || "SUMMARY",
+          // The generator only produces the headcount summary, whatever type the row carries.
+          type: "SUMMARY",
           ...(report.centerId ? { centerId: report.centerId } : {}),
         }),
       });

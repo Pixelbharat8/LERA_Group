@@ -28,6 +28,9 @@ public final class ConnectSecurity {
             "CENTER_ADMIN", "CENTER_MANAGER", "ACADEMIC_MANAGER", "TEACHER",
             "TEACHING_ASSISTANT", "TA", "STAFF");
 
+    private static final java.util.Set<String> CENTRE_INBOX_ROLES =
+            java.util.Set.of("CENTER_MANAGER", "CENTER_ADMIN", "ACADEMIC_MANAGER");
+
     private ConnectSecurity() {}
 
     public static boolean isOrgWide(AuthUser user) {
@@ -143,10 +146,15 @@ public final class ConnectSecurity {
                 return;
             }
         }
+        // Same-centre staff may handle centre-wide notices. A notification addressed to one
+        // person is that person's: only the centre's managers (who run the centre inbox) may
+        // also open it — not every teacher or assistant in the building. This matters now that
+        // parents' messages carry their centre.
         if (notification.getCenterId() != null
                 && user.getCenterId() != null
                 && user.getCenterId().equals(notification.getCenterId())
-                && STAFF_NOTIFY.contains(safeRole(user))) {
+                && STAFF_NOTIFY.contains(safeRole(user))
+                && (notification.getUserId() == null || CENTRE_INBOX_ROLES.contains(safeRole(user)))) {
             return;
         }
         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Cannot access another user's notification");
