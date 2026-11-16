@@ -47,23 +47,25 @@ export default function ContactPageEditor() {
   const [message, setMessage] = useState("");
   const [loadFailed, setLoadFailed] = useState(false);
   
+  // Only values LERA has confirmed are pre-filled. Hours and the other social handles start
+  // empty: Save writes every field, so a guessed default would be published as fact.
   const [settings, setSettings] = useState<ContactSettings>({
     contact_address: "95 Hải Đăng, khu đô thị Vinhomes Marina, phường An Biên, Hải Phòng",
     contact_address_vi: "95 Hải Đăng, khu đô thị Vinhomes Marina, phường An Biên, Hải Phòng",
     contact_phone: "0387.633.141",
     contact_phone_hotline: "0387.633.141",
     contact_email: "info@leraacademy.edu.vn",
-    contact_email_support: "support@leraacademy.edu.vn",
-    working_hours: "8:00 AM - 9:00 PM",
-    working_hours_vi: "8:00 - 21:00",
-    working_days: "Monday - Sunday",
-    working_days_vi: "Thứ 2 - Chủ Nhật",
+    contact_email_support: "",
+    working_hours: "",
+    working_hours_vi: "",
+    working_days: "",
+    working_days_vi: "",
     map_embed_url: "",
     facebook_url: "https://www.facebook.com/profile.php?id=61580971978601",
-    instagram_url: "https://instagram.com/leraacademy",
-    tiktok_url: "https://tiktok.com/@leraacademy",
+    instagram_url: "",
+    tiktok_url: "",
     zalo_url: "https://zalo.me/0387633141",
-    youtube_url: "https://youtube.com/leraacademy",
+    youtube_url: "",
     linkedin_url: "",
   });
 

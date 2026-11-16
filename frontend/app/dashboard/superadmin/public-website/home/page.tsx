@@ -35,13 +35,13 @@ export default function HomePageEditor() {
       subheadingVI: "1 THÁNG HỌC MIỄN PHÍ",
     },
     stats: [
-      { labelEN: "Years Experience", labelVI: "Năm Kinh Nghiệm", value: "15+", enabled: true },
-      { labelEN: "Students Enrolled", labelVI: "Học Viên Đã Đăng Ký", value: "5,000+", enabled: true },
-      { labelEN: "Expert Teachers", labelVI: "Giáo Viên Chuyên Nghiệp", value: "50+", enabled: true },
-      { labelEN: "Learning Centers", labelVI: "Trung Tâm Học Tập", value: "1", enabled: true },
+      { labelEN: "Max class size", labelVI: "Sĩ số tối đa", value: "≤12", enabled: true },
+      { labelEN: "Qualified teachers", labelVI: "Giáo viên đạt chuẩn", value: "100%", enabled: true },
+      { labelEN: "Curriculum", labelVI: "Giáo trình", value: "Cambridge", enabled: true },
+      { labelEN: "Ages from", labelVI: "Độ tuổi từ", value: "2.5+", enabled: true },
     ],
     features: [
-      { icon: "🌍", titleEN: "Native Teachers", titleVI: "Giáo viên bản ngữ", descEN: "100% teachers from USA, UK, Australia with international TESOL/CELTA certificates", descVI: "100% giáo viên đến từ Mỹ, Anh, Úc với chứng chỉ TESOL/CELTA quốc tế", color: "from-blue-500 to-cyan-500", enabled: true },
+      { icon: "🌍", titleEN: "Qualified Teachers", titleVI: "Giáo viên đạt chuẩn", descEN: "Qualified, experienced English teachers", descVI: "Đội ngũ giáo viên tiếng Anh đạt chuẩn, giàu kinh nghiệm", color: "from-blue-500 to-cyan-500", enabled: true },
       { icon: "📱", titleEN: "Modern Methods", titleVI: "Phương pháp hiện đại", descEN: "Combining AI technology with proven teaching techniques", descVI: "Kết hợp công nghệ AI với phương pháp giảng dạy đã được chứng minh", color: "from-purple-500 to-pink-500", enabled: true },
       { icon: "👥", titleEN: "Small Class Size", titleVI: "Lớp học nhỏ", descEN: "Maximum 12 students per class for personalized attention", descVI: "Tối đa 12 học sinh mỗi lớp cho sự chú ý cá nhân", color: "from-orange-500 to-red-500", enabled: true },
       { icon: "🏆", titleEN: "International Certificates", titleVI: "Chứng chỉ quốc tế", descEN: "Prepare students for Cambridge, IELTS, TOEFL exams", descVI: "Chuẩn bị cho học sinh thi Cambridge, IELTS, TOEFL", color: "from-green-500 to-teal-500", enabled: true },

@@ -99,6 +99,11 @@ public class ExamController {
     public ResponseEntity<Exam> createExam(@Valid @RequestBody Exam exam) {
         if (exam.getClassId() != null) {
             authz.assertCanViewClassRoster(exam.getClassId());
+        } else if (!authz.isOrgWide()) {
+            // A centre-scoped list only finds exams through their class, so a classless exam
+            // saved by centre staff would vanish from their own screen the moment it was created.
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "Select the class this exam is for");
         }
         return ResponseEntity.ok(examRepository.save(exam));
     }

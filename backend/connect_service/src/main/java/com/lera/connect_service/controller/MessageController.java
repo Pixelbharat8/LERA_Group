@@ -126,6 +126,52 @@ public class MessageController {
         return ResponseEntity.ok(messages);
     }
     
+    /**
+     * Messages the caller sent. The sender is recorded on the row (MESSAGE_SENDER), so this is
+     * what the "Sent" tab lists; recipient names come from the shared users table in one query.
+     */
+    @GetMapping("/sent")
+    public ResponseEntity<List<Map<String, Object>>> getSentMessages(@AuthenticationPrincipal AuthUser authUser) {
+        UUID self = ConnectSecurity.requireUserId(authUser);
+        List<Notification> sent = notificationRepository
+                .findByReferenceTypeAndReferenceIdOrderByCreatedAtDesc(SENDER_REFERENCE, self);
+        Map<UUID, String> recipients = new HashMap<>();
+        Set<UUID> ids = new LinkedHashSet<>();
+        for (Notification n : sent) {
+            if (n.getUserId() != null) ids.add(n.getUserId());
+        }
+        if (!ids.isEmpty()) {
+            try {
+                String placeholders = String.join(",", Collections.nCopies(ids.size(), "?::uuid"));
+                jdbcTemplate.query(
+                        "SELECT id, fullname, email FROM users WHERE id IN (" + placeholders + ")",
+                        rs -> {
+                            String fullname = rs.getString("fullname");
+                            recipients.put(UUID.fromString(rs.getString("id")),
+                                    fullname != null && !fullname.isBlank() ? fullname : rs.getString("email"));
+                        },
+                        ids.stream().map(UUID::toString).toArray());
+            } catch (Exception e) {
+                // Best-effort: the list still shows without recipient names.
+            }
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Notification n : sent) {
+            Map<String, Object> msg = new HashMap<>();
+            msg.put("id", n.getId());
+            msg.put("title", n.getTitle());
+            msg.put("message", n.getMessage());
+            msg.put("createdAt", n.getCreatedAt());
+            msg.put("isRead", n.getIsRead());
+            msg.put("recipientId", n.getUserId());
+            if (n.getUserId() != null && recipients.get(n.getUserId()) != null) {
+                msg.put("recipientName", recipients.get(n.getUserId()));
+            }
+            out.add(msg);
+        }
+        return ResponseEntity.ok(out);
+    }
+
     @GetMapping("/unread")
     public ResponseEntity<List<Map<String, Object>>> getUnreadMessages(
             @RequestParam(required = false) UUID userId,

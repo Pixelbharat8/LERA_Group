@@ -66,7 +66,19 @@ export default function StaffMessagesPage() {
     try {
       setLoading(true);
       if (activeTab === "sent") {
-        setMessages([]);
+        const sent = await apiFetch("/api/messages/sent");
+        setMessages(
+          (Array.isArray(sent) ? sent : []).map((m: any) => ({
+            id: String(m.id),
+            subject: m.title || "No Subject",
+            content: m.message || "",
+            // In the Sent list the name shown is who it went to.
+            senderName: m.recipientName ? `To: ${m.recipientName}` : "To: (unknown recipient)",
+            timestamp: m.createdAt || "",
+            isRead: true,
+            category: "sent" as const,
+          }))
+        );
         return;
       }
       const inbox = await loadMyMessages();

@@ -20,8 +20,8 @@ export default function ContactContentPage() {
   const [email, setEmail] = useState("info@leraacademy.edu.vn");
   const [addressEN, setAddressEN] = useState("95 Hai Dang, Vinhomes Marina, An Bien Ward, Hai Phong");
   const [addressVI, setAddressVI] = useState("95 Hải Đăng, khu đô thị Vinhomes Marina, phường An Biên, Hải Phòng");
-  const [workingHoursEN, setWorkingHoursEN] = useState("Mon-Fri: 8:00 AM - 9:00 PM, Sat-Sun: 8:00 AM - 5:00 PM");
-  const [workingHoursVI, setWorkingHoursVI] = useState("T2-T6: 8:00 - 21:00, T7-CN: 8:00 - 17:00");
+  const [workingHoursEN, setWorkingHoursEN] = useState("");
+  const [workingHoursVI, setWorkingHoursVI] = useState("");
 
   // Form Labels
   const [formTitleEN, setFormTitleEN] = useState("Send us a message");
