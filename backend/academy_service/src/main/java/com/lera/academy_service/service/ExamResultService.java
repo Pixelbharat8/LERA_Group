@@ -27,6 +27,9 @@ public class ExamResultService {
      */
     private void applyDerived(ExamResult e) {
         if (e.getScore() == null) return;
+        // A result that carries a score IS graded. The bulk gradebook path and edits never sent a
+        // status, so those rows stayed null and were missing from every "Graded" count.
+        if (e.getStatus() == null || e.getStatus().isBlank()) e.setStatus("GRADED");
         var exam = e.getExamId() == null ? null : examRepo.findById(e.getExamId()).orElse(null);
         BigDecimal max = exam != null && exam.getMaxScore() != null && exam.getMaxScore().signum() > 0
                 ? exam.getMaxScore() : e.getMaxScore();

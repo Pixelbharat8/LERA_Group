@@ -3,7 +3,13 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { apiFetch } from "../../../../lib/api";
-import { loadMyClasses, resolveMyStudentId } from "../../../../lib/student-context";
+import {
+  isCurrentEnrollment,
+  loadMyClasses,
+  loadSubmissionsForStudent,
+  resolveMyStudentId,
+  workStateByAssignment,
+} from "../../../../lib/student-context";
 import { uploadFile, uploadPublicPath } from "../../../../lib/upload-file";
 
 interface Assignment {
@@ -15,6 +21,8 @@ interface Assignment {
   status: "PENDING" | "SUBMITTED" | "GRADED";
   grade?: string;
   feedback?: string;
+  submittedAt?: string;
+  isLate?: boolean;
 }
 
 export default function StudentAssignmentsPage() {
@@ -27,6 +35,7 @@ export default function StudentAssignmentsPage() {
   const [submitFile, setSubmitFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
 
   useEffect(() => {
     fetchAssignments();
@@ -40,34 +49,51 @@ export default function StudentAssignmentsPage() {
         setAssignments([]);
         return;
       }
-      const myClasses = await loadMyClasses(studentId);
+      const myClasses = (await loadMyClasses(studentId)).filter((c) =>
+        isCurrentEnrollment(c.enrollmentStatus)
+      );
       const classIds = new Set(myClasses.map((c) => c.id));
       const classNames = new Map(myClasses.map((c) => [c.id, c.className]));
-      const data = await apiFetch(`/api/assignments?studentId=${studentId}`).catch(() => []);
-      const assignmentsArray = (Array.isArray(data) ? data : []).filter(
-        (a: { classId?: string }) => !a.classId || classIds.has(String(a.classId))
+      // Both calls must succeed. Whether a piece of work is pending, submitted or graded lives
+      // on the SUBMISSION row, not the assignment — if the submissions could not be read we do
+      // not know, and showing everything as "PENDING" with a Submit button would be wrong.
+      const [data, submissions] = await Promise.all([
+        apiFetch(`/api/assignments?studentId=${studentId}`),
+        loadSubmissionsForStudent(studentId),
+      ]);
+      const workState = workStateByAssignment(submissions);
+      const rows = Array.isArray(data) ? data : Array.isArray(data?.content) ? data.content : [];
+      const assignmentsArray = rows.filter(
+        (a: { classId?: string; isPublished?: boolean | null }) =>
+          a.isPublished !== false && (!a.classId || classIds.has(String(a.classId)))
       );
-      if (assignmentsArray.length > 0) {
-        setAssignments(assignmentsArray.map((a: any) => ({
-          id: a.id,
-          title: a.title || a.name || "Assignment",
-          description: a.description || "",
-          className:
-            a.className ||
-            a.class?.name ||
-            classNames.get(String(a.classId ?? "")) ||
-            "Class",
-          dueDate: a.dueDate || a.due_date || new Date().toISOString(),
-          status: a.status || "PENDING",
-          grade: a.grade,
-          feedback: a.feedback
-        })));
-      } else {
-        setAssignments([]);
-      }
+      setAssignments(
+        assignmentsArray.map((a: any): Assignment => {
+          const work = workState.get(String(a.id));
+          return {
+            id: String(a.id),
+            title: a.title || "Untitled assignment",
+            description: a.description || "",
+            className: a.className || classNames.get(String(a.classId ?? "")) || "",
+            dueDate: a.dueDate || "",
+            status: work ? work.status : "PENDING",
+            grade:
+              work && work.score != null
+                ? a.maxScore != null
+                  ? `${work.score}/${a.maxScore}`
+                  : String(work.score)
+                : undefined,
+            feedback: work?.feedback || undefined,
+            submittedAt: work?.submittedAt || undefined,
+            isLate: work?.isLate,
+          };
+        })
+      );
+      setLoadError(false);
     } catch (err) {
       console.error(err);
       setAssignments([]);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -82,6 +108,11 @@ export default function StudentAssignmentsPage() {
 
   const doSubmit = async () => {
     if (!submitTarget) return;
+    // Never hand in the same assignment twice.
+    if (submitTarget.status !== "PENDING") {
+      setSubmitTarget(null);
+      return;
+    }
     // Require at least some work — written text or a file.
     if (!submitText.trim() && !submitFile) {
       setSubmitError("Add a written answer or attach a file before submitting.");
@@ -120,7 +151,6 @@ export default function StudentAssignmentsPage() {
           attachmentUrl: attachmentUrl || null,
           attachmentName: attachmentName || null,
           attachmentSize: attachmentSize ?? null,
-          submittedAt: new Date().toISOString(),
           status: "SUBMITTED",
         }),
       });
@@ -165,6 +195,16 @@ export default function StudentAssignmentsPage() {
         <p className="text-gray-500 mt-1">View and submit your assignments</p>
       </div>
 
+      {loadError && (
+        <div className="bg-red-50 border border-red-200 text-red-700 rounded-lg p-6 text-center">
+          <p className="mb-3">Your assignments could not be loaded.</p>
+          <button onClick={fetchAssignments} className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700">
+            Try again
+          </button>
+        </div>
+      )}
+
+      {!loadError && (<>
       {/* Stats */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="bg-white rounded-lg shadow p-4">
@@ -230,15 +270,26 @@ export default function StudentAssignmentsPage() {
                     </span>
                   </div>
                   <p className="text-gray-600 mb-3">{assignment.description}</p>
-                  <div className="flex items-center gap-4 text-sm text-gray-500">
-                    <div className="flex items-center gap-1">
-                      <span>📚</span>
-                      <span>{assignment.className}</span>
-                    </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-500">
+                    {assignment.className && (
+                      <div className="flex items-center gap-1">
+                        <span>📚</span>
+                        <span>{assignment.className}</span>
+                      </div>
+                    )}
                     <div className="flex items-center gap-1">
                       <span>📅</span>
                       <span>Due: {assignment.dueDate ? new Date(assignment.dueDate).toLocaleDateString() : "—"}</span>
                     </div>
+                    {assignment.submittedAt && (
+                      <div className="flex items-center gap-1">
+                        <span>📤</span>
+                        <span>
+                          Submitted: {new Date(assignment.submittedAt).toLocaleDateString()}
+                          {assignment.isLate ? " (late)" : ""}
+                        </span>
+                      </div>
+                    )}
                     {assignment.grade && (
                       <div className="flex items-center gap-1">
                         <span>📊</span>
@@ -265,6 +316,8 @@ export default function StudentAssignmentsPage() {
           ))
         )}
       </div>
+
+      </>)}
 
       {submitTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => !submitting && setSubmitTarget(null)}>

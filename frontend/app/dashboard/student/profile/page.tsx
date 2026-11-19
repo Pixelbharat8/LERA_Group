@@ -3,34 +3,56 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { apiFetch } from "../../../../lib/api";
-import { resolveMyStudent } from "../../../../lib/student-context";
+import { resolveMyStudent, type StudentRow } from "../../../../lib/student-context";
 
+type AccountInfo = { email?: string; centerId?: string; centerName?: string };
+
+// Only fields that exist on the academy Student record. There is no address, city, country
+// or separate first/last name on it, so the page does not offer them.
 interface ProfileData {
   id: string;
   fullname: string;
-  firstName?: string;
-  lastName?: string;
+  fullnameVi: string;
   email: string;
-  phone?: string;
-  dateOfBirth?: string;
-  gender?: string;
-  address?: string;
-  city?: string;
-  country?: string;
-  studentCode?: string;
-  enrollmentDate?: string;
-  status?: string;
-  emergencyContact?: string;
-  emergencyPhone?: string;
-  profileImage?: string;
-  centerName?: string;
+  phone: string;
+  dateOfBirth: string;
+  gender: string;
+  schoolName: string;
+  grade: string;
+  studentCode: string;
+  enrollmentDate: string;
+  status: string;
+  emergencyContactName: string;
+  emergencyContactPhone: string;
+  avatarUrl: string;
+  centerName: string;
+}
+
+// What a student may change themselves (PUT /api/students/self). Name, date of birth, school
+// details and centre are kept by the centre's staff.
+interface EditableFields {
+  phone: string;
+  emergencyContactName: string;
+  emergencyContactPhone: string;
+}
+
+function editableFrom(p: ProfileData): EditableFields {
+  return {
+    phone: p.phone,
+    emergencyContactName: p.emergencyContactName,
+    emergencyContactPhone: p.emergencyContactPhone,
+  };
 }
 
 export default function StudentProfilePage() {
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
-  const [formData, setFormData] = useState<Partial<ProfileData>>({});
+  const [formData, setFormData] = useState<EditableFields>({
+    phone: "",
+    emergencyContactName: "",
+    emergencyContactPhone: "",
+  });
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
@@ -38,40 +60,47 @@ export default function StudentProfilePage() {
     fetchProfile();
   }, []);
 
+  const toProfile = (row: StudentRow, account: AccountInfo | null, previous?: ProfileData | null): ProfileData => {
+    // The student row carries only a centre id. The account record (own settings) has the
+    // centre's name; use it only when it is the same centre, otherwise show nothing.
+    const sameCenter =
+      !!account?.centerName &&
+      !!row.centerId &&
+      String(account.centerId ?? "") === String(row.centerId);
+    return {
+      id: row.id,
+      fullname: row.fullname || "",
+      fullnameVi: row.fullnameVi || "",
+      email: row.email || account?.email || "",
+      phone: row.phone || "",
+      dateOfBirth: row.dateOfBirth || "",
+      gender: row.gender || "",
+      schoolName: row.schoolName || "",
+      grade: row.grade || "",
+      studentCode: row.studentCode || "",
+      enrollmentDate: row.enrollmentDate || "",
+      status: row.status || "",
+      emergencyContactName: row.emergencyContactName || "",
+      emergencyContactPhone: row.emergencyContactPhone || "",
+      avatarUrl: row.avatarUrl || "",
+      centerName: sameCenter ? String(account?.centerName) : previous?.centerName || "",
+    };
+  };
+
   const fetchProfile = async () => {
     try {
       setLoading(true);
       const studentData = await resolveMyStudent();
-      const authUserId = studentData?.userId;
-      const userDataFetch = authUserId
-        ? await apiFetch(`/api/users/${authUserId}`).catch(() => null)
-        : null;
-
-      if (studentData) {
-        setProfile({
-          id: studentData.id,
-          fullname: studentData.fullname || studentData.fullName || `${studentData.firstName || ''} ${studentData.lastName || ''}`.trim(),
-          firstName: studentData.firstName,
-          lastName: studentData.lastName,
-          email: studentData.email || userDataFetch?.email,
-          phone: studentData.phone,
-          dateOfBirth: studentData.dateOfBirth || studentData.date_of_birth,
-          gender: studentData.gender,
-          address: studentData.address,
-          city: studentData.city,
-          country: studentData.country || "Vietnam",
-          studentCode: studentData.studentCode || studentData.student_code,
-          enrollmentDate: studentData.enrollmentDate || studentData.created_at,
-          status: studentData.status || "ACTIVE",
-          emergencyContact: studentData.emergencyContact || studentData.emergency_contact,
-          emergencyPhone: studentData.emergencyPhone || studentData.emergency_phone,
-          profileImage: studentData.profileImage || studentData.avatar,
-          centerName: studentData.center?.name || studentData.centerName
-        });
-        setFormData(studentData);
-      } else {
+      if (!studentData) {
         setProfile(null);
+        return;
       }
+      // Own account record — { success, data: user }. Self-service, so a student may read it.
+      const settings = await apiFetch("/api/users/me/settings", {}, { silent: true }).catch(() => null);
+      const account: AccountInfo | null = settings?.data ?? null;
+      const next = toProfile(studentData, account);
+      setProfile(next);
+      setFormData(editableFrom(next));
     } catch (err) {
       console.error(err);
     } finally {
@@ -81,29 +110,42 @@ export default function StudentProfilePage() {
 
   const handleSave = async () => {
     if (!profile?.id) return;
-    
+
     setSaving(true);
     setMessage(null);
-    
+
     try {
-      await apiFetch(`/api/students/${profile.id}`, {
+      // Self-service endpoint: the server finds the record from the signed-in user, and only
+      // accepts these fields. The saved row it returns is what we display.
+      const saved = (await apiFetch(`/api/students/self`, {
         method: "PUT",
-        body: JSON.stringify(formData)
-      });
-      
-      setProfile({ ...profile, ...formData });
+        body: JSON.stringify({
+          phone: formData.phone.trim(),
+          emergencyContactName: formData.emergencyContactName.trim(),
+          emergencyContactPhone: formData.emergencyContactPhone.trim(),
+        }),
+      })) as StudentRow | null;
+      if (!saved || !saved.id) {
+        throw new Error("The server did not confirm the change.");
+      }
+
+      const next = toProfile(saved, null, profile);
+      next.email = next.email || profile.email;
+      setProfile(next);
+      setFormData(editableFrom(next));
       setEditing(false);
       setMessage({ type: "success", text: "Profile updated successfully!" });
     } catch (err) {
       console.error(err);
-      setMessage({ type: "error", text: "Failed to update profile. Please try again." });
+      const detail = err instanceof Error && err.message ? ` (${err.message})` : "";
+      setMessage({ type: "error", text: `Your changes were not saved${detail}. Please try again.` });
     } finally {
       setSaving(false);
     }
   };
 
   const handleCancel = () => {
-    setFormData(profile || {});
+    if (profile) setFormData(editableFrom(profile));
     setEditing(false);
     setMessage(null);
   };
@@ -127,9 +169,9 @@ export default function StudentProfilePage() {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-3xl font-bold text-gray-900">👤 My Profile</h1>
-            <p className="text-gray-500 mt-1">View and manage your personal information</p>
+            <p className="text-gray-500 mt-1">Your details, and the contact information you can update</p>
           </div>
-          {!editing && (
+          {!editing && profile && (
             <button
               onClick={() => setEditing(true)}
               className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
@@ -146,23 +188,36 @@ export default function StudentProfilePage() {
         </div>
       )}
 
+      {!profile ? (
+        <div className="bg-white rounded-lg shadow p-12 text-center text-gray-500">
+          No student record is linked to this account yet. Please contact your centre.
+        </div>
+      ) : (
+      <>
       {/* Profile Header Card */}
       <div className="bg-gradient-to-r from-blue-500 to-purple-600 rounded-xl shadow-lg p-8 text-white">
         <div className="flex items-center gap-6">
-          <div className="w-24 h-24 bg-white rounded-full flex items-center justify-center text-4xl text-blue-600 font-bold">
-            {profile?.fullname?.charAt(0) || "S"}
-          </div>
-          <div>
-            <h2 className="text-2xl font-bold">{profile?.fullname}</h2>
-            <p className="opacity-90">Student Code: {profile?.studentCode}</p>
-            <p className="opacity-75 text-sm">{profile?.centerName}</p>
-            <div className="mt-2 flex gap-2">
-              <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
-                profile?.status === "ACTIVE" ? "bg-green-400 text-green-900" : "bg-gray-400 text-gray-900"
-              }`}>
-                {profile?.status}
-              </span>
+          {profile.avatarUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={profile.avatarUrl} alt="" className="w-24 h-24 rounded-full object-cover bg-white" />
+          ) : (
+            <div className="w-24 h-24 bg-white rounded-full flex items-center justify-center text-4xl text-blue-600 font-bold">
+              {profile.fullname.charAt(0) || "?"}
             </div>
+          )}
+          <div>
+            <h2 className="text-2xl font-bold">{profile.fullname || "—"}</h2>
+            {profile.studentCode && <p className="opacity-90">Student Code: {profile.studentCode}</p>}
+            {profile.centerName && <p className="opacity-75 text-sm">{profile.centerName}</p>}
+            {profile.status && (
+              <div className="mt-2 flex gap-2">
+                <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
+                  profile.status === "ACTIVE" ? "bg-green-400 text-green-900" : "bg-gray-400 text-gray-900"
+                }`}>
+                  {profile.status}
+                </span>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -175,139 +230,68 @@ export default function StudentProfilePage() {
             <span>📋</span> Personal Information
           </h3>
           <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm text-gray-500 mb-1">First Name</label>
-                {editing ? (
-                  <input
-                    type="text"
-                    value={formData.firstName || ""}
-                    onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
-                    className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  />
-                ) : (
-                  <p className="font-medium">{profile?.firstName || "—"}</p>
-                )}
-              </div>
-              <div>
-                <label className="block text-sm text-gray-500 mb-1">Last Name</label>
-                {editing ? (
-                  <input
-                    type="text"
-                    value={formData.lastName || ""}
-                    onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
-                    className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  />
-                ) : (
-                  <p className="font-medium">{profile?.lastName || "—"}</p>
-                )}
-              </div>
+            <div>
+              <label className="block text-sm text-gray-500 mb-1">Full Name</label>
+              <p className="font-medium">{profile.fullname || "—"}</p>
+              {profile.fullnameVi && profile.fullnameVi !== profile.fullname && (
+                <p className="text-sm text-gray-600">{profile.fullnameVi}</p>
+              )}
             </div>
 
             <div>
               <label className="block text-sm text-gray-500 mb-1">Email</label>
-              <p className="font-medium">{profile?.email || "—"}</p>
-              <p className="text-xs text-gray-400">Email cannot be changed</p>
+              <p className="font-medium">{profile.email || "—"}</p>
             </div>
 
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm text-gray-500 mb-1">Phone</label>
-                {editing ? (
-                  <input
-                    type="tel"
-                    value={formData.phone || ""}
-                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                    className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  />
-                ) : (
-                  <p className="font-medium">{profile?.phone || "—"}</p>
-                )}
+                <label className="block text-sm text-gray-500 mb-1">Date of Birth</label>
+                <p className="font-medium">
+                  {profile.dateOfBirth ? new Date(profile.dateOfBirth).toLocaleDateString() : "—"}
+                </p>
               </div>
               <div>
-                <label className="block text-sm text-gray-500 mb-1">Date of Birth</label>
-                {editing ? (
-                  <input
-                    type="date"
-                    value={formData.dateOfBirth?.split("T")[0] || ""}
-                    onChange={(e) => setFormData({ ...formData, dateOfBirth: e.target.value })}
-                    className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  />
-                ) : (
-                  <p className="font-medium">
-                    {profile?.dateOfBirth ? new Date(profile.dateOfBirth).toLocaleDateString() : "—"}
-                  </p>
-                )}
+                <label className="block text-sm text-gray-500 mb-1">Gender</label>
+                <p className="font-medium">{profile.gender || "—"}</p>
               </div>
             </div>
 
-            <div>
-              <label className="block text-sm text-gray-500 mb-1">Gender</label>
-              {editing ? (
-                <select
-                  value={formData.gender || ""}
-                  onChange={(e) => setFormData({ ...formData, gender: e.target.value })}
-                  className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                >
-                  <option value="">Select...</option>
-                  <option value="Male">Male</option>
-                  <option value="Female">Female</option>
-                  <option value="Other">Other</option>
-                </select>
-              ) : (
-                <p className="font-medium">{profile?.gender || "—"}</p>
-              )}
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm text-gray-500 mb-1">School</label>
+                <p className="font-medium">{profile.schoolName || "—"}</p>
+              </div>
+              <div>
+                <label className="block text-sm text-gray-500 mb-1">Grade</label>
+                <p className="font-medium">{profile.grade || "—"}</p>
+              </div>
             </div>
+
+            <p className="text-xs text-gray-400">
+              These details are kept by your centre. Please ask the centre office to correct them.
+            </p>
           </div>
         </div>
 
-        {/* Address Information */}
+        {/* Contact details the student can edit */}
         <div className="bg-white rounded-lg shadow p-6">
           <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
-            <span>📍</span> Address
+            <span>📞</span> Contact
           </h3>
           <div className="space-y-4">
             <div>
-              <label className="block text-sm text-gray-500 mb-1">Street Address</label>
+              <label className="block text-sm text-gray-500 mb-1">Phone</label>
               {editing ? (
                 <input
-                  type="text"
-                  value={formData.address || ""}
-                  onChange={(e) => setFormData({ ...formData, address: e.target.value })}
+                  type="tel"
+                  maxLength={50}
+                  value={formData.phone}
+                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                   className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 />
               ) : (
-                <p className="font-medium">{profile?.address || "—"}</p>
+                <p className="font-medium">{profile.phone || "—"}</p>
               )}
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm text-gray-500 mb-1">City</label>
-                {editing ? (
-                  <input
-                    type="text"
-                    value={formData.city || ""}
-                    onChange={(e) => setFormData({ ...formData, city: e.target.value })}
-                    className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  />
-                ) : (
-                  <p className="font-medium">{profile?.city || "—"}</p>
-                )}
-              </div>
-              <div>
-                <label className="block text-sm text-gray-500 mb-1">Country</label>
-                {editing ? (
-                  <input
-                    type="text"
-                    value={formData.country || ""}
-                    onChange={(e) => setFormData({ ...formData, country: e.target.value })}
-                    className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  />
-                ) : (
-                  <p className="font-medium">{profile?.country || "—"}</p>
-                )}
-              </div>
             </div>
           </div>
 
@@ -320,12 +304,13 @@ export default function StudentProfilePage() {
               {editing ? (
                 <input
                   type="text"
-                  value={formData.emergencyContact || ""}
-                  onChange={(e) => setFormData({ ...formData, emergencyContact: e.target.value })}
+                  maxLength={255}
+                  value={formData.emergencyContactName}
+                  onChange={(e) => setFormData({ ...formData, emergencyContactName: e.target.value })}
                   className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 />
               ) : (
-                <p className="font-medium">{profile?.emergencyContact || "—"}</p>
+                <p className="font-medium">{profile.emergencyContactName || "—"}</p>
               )}
             </div>
             <div>
@@ -333,12 +318,13 @@ export default function StudentProfilePage() {
               {editing ? (
                 <input
                   type="tel"
-                  value={formData.emergencyPhone || ""}
-                  onChange={(e) => setFormData({ ...formData, emergencyPhone: e.target.value })}
+                  maxLength={50}
+                  value={formData.emergencyContactPhone}
+                  onChange={(e) => setFormData({ ...formData, emergencyContactPhone: e.target.value })}
                   className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 />
               ) : (
-                <p className="font-medium">{profile?.emergencyPhone || "—"}</p>
+                <p className="font-medium">{profile.emergencyContactPhone || "—"}</p>
               )}
             </div>
           </div>
@@ -353,18 +339,20 @@ export default function StudentProfilePage() {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <label className="block text-sm text-gray-500 mb-1">Student Code</label>
-            <p className="font-medium text-blue-600">{profile?.studentCode || "—"}</p>
+            <p className="font-medium text-blue-600">{profile.studentCode || "—"}</p>
           </div>
           <div>
             <label className="block text-sm text-gray-500 mb-1">Enrollment Date</label>
             <p className="font-medium">
-              {profile?.enrollmentDate ? new Date(profile.enrollmentDate).toLocaleDateString() : "—"}
+              {profile.enrollmentDate ? new Date(profile.enrollmentDate).toLocaleDateString() : "—"}
             </p>
           </div>
-          <div>
-            <label className="block text-sm text-gray-500 mb-1">Center</label>
-            <p className="font-medium">{profile?.centerName || "—"}</p>
-          </div>
+          {profile.centerName && (
+            <div>
+              <label className="block text-sm text-gray-500 mb-1">Center</label>
+              <p className="font-medium">{profile.centerName}</p>
+            </div>
+          )}
         </div>
       </div>
 
@@ -385,6 +373,8 @@ export default function StudentProfilePage() {
             {saving ? "Saving..." : "Save Changes"}
           </button>
         </div>
+      )}
+      </>
       )}
     </div>
   );

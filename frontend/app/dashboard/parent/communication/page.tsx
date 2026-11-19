@@ -13,7 +13,8 @@ import { useLanguage } from "../../../context/LanguageContext";
 interface Teacher {
   id: string;
   fullname: string;
-  email: string;
+  /** Parents are not given a teacher's email or phone; these stay unset and are not rendered. */
+  email?: string;
   phone?: string;
   subject?: string;
   className?: string;
@@ -59,7 +60,8 @@ interface MeetingRequest {
   requestedDate: string;
   requestedTime: string;
   reason: string;
-  status: "PENDING" | "APPROVED" | "REJECTED" | "COMPLETED";
+  // The statuses the meeting record really uses (ParentTeacherMeeting.status).
+  status: "PENDING" | "CONFIRMED" | "CANCELLED" | "COMPLETED" | "NO_SHOW";
   response?: string;
   createdAt: string;
 }
@@ -78,7 +80,7 @@ function toMeetingRequest(m: any, teacherNameById: Map<string, string>): Meeting
       : "",
     // The request form sends the parent's reason as the agenda; subject is a fixed label.
     reason: m.agenda || m.reason || m.subject || "",
-    status: m.status || "PENDING",
+    status: String(m.status || "PENDING").toUpperCase() as MeetingRequest["status"],
     response: m.outcome || m.teacherNotes || undefined,
     createdAt: m.createdAt,
   };
@@ -381,10 +383,22 @@ export default function ParentCommunicationPage() {
 
   const getMeetingStatusColor = (status: string) => {
     switch (status) {
-      case "APPROVED": return "bg-green-100 text-green-800";
-      case "REJECTED": return "bg-red-100 text-red-800";
+      case "CONFIRMED": return "bg-green-100 text-green-800";
+      case "CANCELLED": return "bg-red-100 text-red-800";
       case "COMPLETED": return "bg-blue-100 text-blue-800";
+      case "NO_SHOW": return "bg-gray-200 text-gray-700";
       default: return "bg-yellow-100 text-yellow-800";
+    }
+  };
+
+  const getMeetingStatusLabel = (status: string) => {
+    switch (status) {
+      case "CONFIRMED": return isVietnamese ? "Đã xác nhận" : "Confirmed";
+      case "CANCELLED": return isVietnamese ? "Đã hủy" : "Cancelled";
+      case "COMPLETED": return isVietnamese ? "Đã diễn ra" : "Completed";
+      case "NO_SHOW": return isVietnamese ? "Vắng mặt" : "No-show";
+      case "PENDING": return isVietnamese ? "Chờ xác nhận" : "Awaiting confirmation";
+      default: return status;
     }
   };
 
@@ -584,10 +598,12 @@ export default function ParentCommunicationPage() {
                           {teacher.className && (
                             <p className="text-xs text-gray-400">Class: {teacher.className}</p>
                           )}
-                          <div className="mt-2 text-sm text-gray-600">
-                            <p>📧 {teacher.email}</p>
-                            {teacher.phone && <p>📱 {teacher.phone}</p>}
-                          </div>
+                          {(teacher.email || teacher.phone) && (
+                            <div className="mt-2 text-sm text-gray-600">
+                              {teacher.email && <p>📧 {teacher.email}</p>}
+                              {teacher.phone && <p>📱 {teacher.phone}</p>}
+                            </div>
+                          )}
                           <div className="mt-3 flex gap-2">
                             <button
                               onClick={() => {
@@ -657,7 +673,7 @@ export default function ParentCommunicationPage() {
                           )}
                         </div>
                         <span className={`px-3 py-1 rounded-full text-xs font-medium ${getMeetingStatusColor(meeting.status)}`}>
-                          {meeting.status}
+                          {getMeetingStatusLabel(meeting.status)}
                         </span>
                       </div>
                       <p className="text-xs text-gray-400 mt-2">
@@ -691,7 +707,7 @@ export default function ParentCommunicationPage() {
                           <p className="text-sm text-gray-500">{staff.role.replace(/_/g, " ")}</p>
                           <p className="text-xs text-gray-400">{staff.department}</p>
                           <div className="mt-2 text-sm text-gray-600">
-                            <p>📧 {staff.email}</p>
+                            {staff.email && <p>📧 {staff.email}</p>}
                             {staff.phone && <p>📱 {staff.phone}</p>}
                           </div>
                           <div className="mt-3 flex gap-2">

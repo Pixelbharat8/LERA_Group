@@ -3,7 +3,12 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { apiFetch } from "../../../../lib/api";
-import { loadMyClasses, resolveMyStudentId } from "../../../../lib/student-context";
+import {
+  loadMyClasses,
+  loadSubmissionsForStudent,
+  resolveMyStudentId,
+  workStateByAssignment,
+} from "../../../../lib/student-context";
 
 interface Class {
   id: string;
@@ -33,6 +38,7 @@ export default function StudentClassesPage() {
   const [classes, setClasses] = useState<Class[]>([]);
   const [upcomingAssignments, setUpcomingAssignments] = useState<Assignment[]>([]);
   const [loading, setLoading] = useState(true);
+  const [assignmentsError, setAssignmentsError] = useState(false);
   const [selectedClass, setSelectedClass] = useState<Class | null>(null);
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
 
@@ -98,21 +104,30 @@ export default function StudentClassesPage() {
         setUpcomingAssignments([]);
         return;
       }
-      const data = await apiFetch(`/api/assignments?studentId=${studentId}`).catch(() => []);
-      const assignmentsArray = Array.isArray(data) ? data : [];
-      if (assignmentsArray.length > 0) {
-        setUpcomingAssignments(assignmentsArray.map((a: any) => ({
-          id: a.id,
-          title: a.title || a.name || "Assignment",
-          dueDate: a.dueDate || a.due_date || new Date().toISOString(),
-          status: a.status || "pending",
-          className: a.className || a.class?.name || "Class"
-        })));
-      } else {
-        setUpcomingAssignments([]);
-      }
+      // Only work NOT yet handed in belongs here; that is recorded on the submission row.
+      const [data, submissions] = await Promise.all([
+        apiFetch(`/api/assignments?studentId=${studentId}`),
+        loadSubmissionsForStudent(studentId),
+      ]);
+      const work = workStateByAssignment(submissions);
+      const classNames = new Map((await loadMyClasses(studentId)).map((c) => [c.id, c.className]));
+      const rows = Array.isArray(data) ? data : Array.isArray(data?.content) ? data.content : [];
+      setUpcomingAssignments(
+        rows
+          .filter((a: any) => a.isPublished !== false && !work.has(String(a.id)))
+          .map((a: any) => ({
+            id: String(a.id),
+            title: a.title || "Untitled assignment",
+            dueDate: a.dueDate || "",
+            status: "pending" as const,
+            className: a.className || classNames.get(String(a.classId ?? "")) || "",
+          }))
+      );
+      setAssignmentsError(false);
     } catch (error) {
       console.error(error);
+      setUpcomingAssignments([]);
+      setAssignmentsError(true);
     }
   };
 
@@ -126,9 +141,11 @@ export default function StudentClassesPage() {
   };
 
   const getDaysUntil = (date: string) => {
+    if (!date) return "—";
     const diff = Math.ceil((new Date(date).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24));
     if (diff === 0) return "Today";
     if (diff === 1) return "Tomorrow";
+    if (diff < 0) return "Overdue";
     return `${diff} days`;
   };
 
@@ -193,7 +210,7 @@ export default function StudentClassesPage() {
             <div className="text-sm text-gray-500">Sessions Completed</div>
           </div>
           <div className="bg-white rounded-xl shadow-sm p-5">
-            <div className="text-3xl font-bold text-orange-600">{upcomingAssignments.length}</div>
+            <div className="text-3xl font-bold text-orange-600">{assignmentsError ? "—" : upcomingAssignments.length}</div>
             <div className="text-sm text-gray-500">Pending Assignments</div>
           </div>
         </div>
@@ -381,7 +398,9 @@ export default function StudentClassesPage() {
                 <h3 className="font-bold text-gray-900">📝 Upcoming Assignments</h3>
               </div>
               <div className="divide-y divide-gray-100">
-                {upcomingAssignments.length === 0 ? (
+                {assignmentsError ? (
+                  <div className="p-4 text-center text-red-600">Assignments could not be loaded</div>
+                ) : upcomingAssignments.length === 0 ? (
                   <div className="p-4 text-center text-gray-500">No pending assignments</div>
                 ) : (
                   upcomingAssignments.map((assignment) => (

@@ -16,11 +16,15 @@ public interface AssignmentRepository extends JpaRepository<Assignment, Long> {
     List<Assignment> findByAssignmentType(String assignmentType);
     List<Assignment> findByClassIdAndAssignmentType(UUID classId, String assignmentType);
     
-    // Get assignments for a student based on their enrolled classes
+    // Get assignments for a student based on their enrolled classes.
+    // Learner-facing: an explicit draft (is_published = FALSE) is never listed. NULL counts as
+    // published because the teacher/admin create forms do not send the flag at all — requiring
+    // TRUE would hide every assignment they set.
     @Query(value = "SELECT a.* FROM assignments a " +
            "JOIN classes c ON a.class_id = c.id " +
            "JOIN enrollments e ON c.id = e.class_id " +
-           "WHERE e.student_id = ?1 AND e.status = 'ACTIVE'", nativeQuery = true)
+           "WHERE e.student_id = ?1 AND e.status = 'ACTIVE' " +
+           "AND (a.is_published IS NULL OR a.is_published = TRUE)", nativeQuery = true)
     List<Assignment> findByStudentId(UUID studentId);
     
     // Get homework for a student
@@ -28,6 +32,7 @@ public interface AssignmentRepository extends JpaRepository<Assignment, Long> {
            "JOIN classes c ON a.class_id = c.id " +
            "JOIN enrollments e ON c.id = e.class_id " +
            "WHERE e.student_id = ?1 AND e.status = 'ACTIVE' AND a.assignment_type = 'HOMEWORK' " +
+           "AND (a.is_published IS NULL OR a.is_published = TRUE) " +
            "ORDER BY a.due_date ASC", nativeQuery = true)
     List<Assignment> findHomeworkByStudentId(UUID studentId);
     

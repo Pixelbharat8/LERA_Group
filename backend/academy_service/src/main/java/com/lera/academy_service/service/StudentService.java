@@ -140,6 +140,47 @@ public class StudentService {
         });
     }
 
+    /**
+     * The only fields a student may change on their own record. Everything else on the row
+     * (name of record, date of birth, centre, parent link, status, notes…) stays staff-managed.
+     * A {@code null} field is left unchanged; a blank one clears the value.
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
+    public record SelfProfileUpdate(
+            String phone,
+            String avatarUrl,
+            String emergencyContactName,
+            String emergencyContactPhone) {}
+
+    /**
+     * Self-service profile edit. The row is located by the caller's JWT user id — never by an id
+     * from the request — so a student can only ever write to their own record.
+     */
+    @Transactional
+    @CacheEvict(value = "students", allEntries = true)
+    public Optional<Student> updateSelf(UUID userId, SelfProfileUpdate details) {
+        if (userId == null || details == null) {
+            return Optional.empty();
+        }
+        return studentRepository.findByUserId(userId).map(existing -> {
+            if (details.phone() != null) existing.setPhone(blankToNull(details.phone()));
+            if (details.avatarUrl() != null) existing.setAvatarUrl(blankToNull(details.avatarUrl()));
+            if (details.emergencyContactName() != null) {
+                existing.setEmergencyContactName(blankToNull(details.emergencyContactName()));
+            }
+            if (details.emergencyContactPhone() != null) {
+                existing.setEmergencyContactPhone(blankToNull(details.emergencyContactPhone()));
+            }
+            existing.setUpdatedAt(LocalDateTime.now());
+            return studentRepository.save(existing);
+        });
+    }
+
+    private static String blankToNull(String v) {
+        String t = v.trim();
+        return t.isEmpty() ? null : t;
+    }
+
     @Transactional
     @CacheEvict(value = "students", allEntries = true)
     public Optional<Student> updateStatus(UUID id, String status) {

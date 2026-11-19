@@ -10,4 +10,6 @@ public interface PermissionSlipResponseRepository extends JpaRepository<Permissi
     List<PermissionSlipResponse> findBySlipId(UUID slipId);
     Optional<PermissionSlipResponse> findBySlipIdAndStudentId(UUID slipId, UUID studentId);
     List<PermissionSlipResponse> findByParentId(UUID parentId);
+    /** Every answer recorded for these students, whichever guardian gave it. */
+    List<PermissionSlipResponse> findByStudentIdIn(java.util.Collection<UUID> studentIds);
 }

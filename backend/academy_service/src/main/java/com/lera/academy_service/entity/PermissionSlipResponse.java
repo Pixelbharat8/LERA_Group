@@ -41,6 +41,10 @@ public class PermissionSlipResponse {
     @Column(name = "responded_at")
     private LocalDateTime respondedAt = LocalDateTime.now();
 
+    /** Display only — filled by the controller for the staff response list; not a column. */
+    @Transient
+    private String studentName;
+
     @PrePersist
     void onCreate() {
         if (respondedAt == null) respondedAt = LocalDateTime.now();

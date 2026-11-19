@@ -2,7 +2,11 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { loadMyWeeklySchedule, resolveMyStudentId } from "../../../../lib/student-context";
+import {
+  loadMyWeeklySchedule,
+  resolveMyStudentId,
+  SCHEDULE_TIME_UNSET,
+} from "../../../../lib/student-context";
 
 interface ScheduleItem {
   id: string;
@@ -14,17 +18,32 @@ interface ScheduleItem {
   courseName: string;
   teacherName: string;
   room: string;
-  status: "UPCOMING" | "ONGOING" | "COMPLETED" | "CANCELLED";
 }
 
 const DAYS_OF_WEEK = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-const TIME_SLOTS = ["08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00", "20:00"];
+// The grid always shows 08:00–20:00 and widens to cover any class outside that window.
+const DEFAULT_FIRST_HOUR = 8;
+const DEFAULT_LAST_HOUR = 20;
+
+/** Hour (0–23) a slot starts in, or null when the class has no time recorded. */
+function startHour(time: string): number | null {
+  const m = /^(\d{1,2}):(\d{2})/.exec(time);
+  if (!m) return null;
+  const h = Number(m[1]);
+  return h >= 0 && h <= 23 ? h : null;
+}
+
+function timeLabel(item: { startTime: string; endTime: string }): string {
+  if (item.startTime === SCHEDULE_TIME_UNSET) return "Time not set";
+  if (item.endTime === SCHEDULE_TIME_UNSET) return item.startTime;
+  return `${item.startTime} - ${item.endTime}`;
+}
 
 export default function StudentSchedulePage() {
   const [schedule, setSchedule] = useState<ScheduleItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState<"week" | "list">("week");
-  const [selectedDate, setSelectedDate] = useState(new Date());
+  const [loadError, setLoadError] = useState(false);
 
   useEffect(() => {
     fetchSchedule();
@@ -33,6 +52,7 @@ export default function StudentSchedulePage() {
   const fetchSchedule = async () => {
     try {
       setLoading(true);
+      setLoadError(false);
       const studentId = await resolveMyStudentId();
       if (!studentId) {
         setSchedule([]);
@@ -50,41 +70,42 @@ export default function StudentSchedulePage() {
           courseName: s.courseName,
           teacherName: s.teacherName,
           room: s.room,
-          status: "UPCOMING" as const,
         }))
       );
     } catch (err) {
       console.error(err);
       setSchedule([]);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
   };
 
-  const getDayNumber = (day: string): number => {
-    const days: Record<string, number> = {
-      "Monday": 1, "Tuesday": 2, "Wednesday": 3, "Thursday": 4,
-      "Friday": 5, "Saturday": 6, "Sunday": 0
-    };
-    return days[day] ?? 1;
-  };
+  const now = new Date();
+  const todayName = now.toLocaleDateString("en-US", { weekday: "long" });
+  const todayIndex = DAYS_OF_WEEK.indexOf(todayName);
+  const nowHHMM = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
 
-  const getStatusColor = (status: string) => {
-    const colors: Record<string, string> = {
-      UPCOMING: "bg-blue-100 text-blue-800 border-blue-300",
-      ONGOING: "bg-green-100 text-green-800 border-green-300",
-      COMPLETED: "bg-gray-100 text-gray-800 border-gray-300",
-      CANCELLED: "bg-red-100 text-red-800 border-red-300",
-    };
-    return colors[status] || "bg-gray-100 text-gray-800 border-gray-300";
-  };
+  const todaysClasses = schedule.filter((s) => s.day === todayName);
 
-  const todaysClasses = schedule.filter(s => {
-    const today = new Date().toLocaleDateString('en-US', { weekday: 'long' });
-    return s.day === today;
+  // Still to come in this Monday–Sunday week: later days, plus today's classes that have not
+  // started yet (a class with no recorded time counts until its day is over).
+  const remainingThisWeek = schedule.filter((s) => {
+    const idx = DAYS_OF_WEEK.indexOf(s.day);
+    if (idx < 0) return false;
+    if (idx > todayIndex) return true;
+    if (idx < todayIndex) return false;
+    return s.startTime === SCHEDULE_TIME_UNSET || s.startTime > nowHHMM;
   });
 
-  const upcomingClasses = schedule.filter(s => s.status === "UPCOMING").slice(0, 5);
+  const timedHours = schedule
+    .map((s) => startHour(s.startTime))
+    .filter((h): h is number => h !== null);
+  const firstHour = Math.min(DEFAULT_FIRST_HOUR, ...timedHours);
+  const lastHour = Math.max(DEFAULT_LAST_HOUR, ...timedHours);
+  const hourRows = Array.from({ length: lastHour - firstHour + 1 }, (_, i) => firstHour + i);
+  const untimed = schedule.filter((s) => startHour(s.startTime) === null);
+  const slotClass = "bg-blue-100 text-blue-800 border-blue-300";
 
   if (loading) {
     return (
@@ -105,7 +126,7 @@ export default function StudentSchedulePage() {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-3xl font-bold text-gray-900">📅 My Schedule</h1>
-            <p className="text-gray-500 mt-1">View your class timetable</p>
+            <p className="text-gray-500 mt-1">Your weekly class timetable</p>
           </div>
           <div className="flex gap-2">
             <button
@@ -139,8 +160,8 @@ export default function StudentSchedulePage() {
           <div className="text-2xl font-bold text-blue-600">{todaysClasses.length}</div>
         </div>
         <div className="bg-white rounded-lg shadow p-4">
-          <div className="text-sm text-gray-500 mb-1">Upcoming This Week</div>
-          <div className="text-2xl font-bold text-green-600">{upcomingClasses.length}</div>
+          <div className="text-sm text-gray-500 mb-1">Still To Come This Week</div>
+          <div className="text-2xl font-bold text-green-600">{remainingThisWeek.length}</div>
         </div>
       </div>
 
@@ -152,7 +173,7 @@ export default function StudentSchedulePage() {
             {todaysClasses.map((item) => (
               <div key={item.id} className="bg-white/10 backdrop-blur rounded-lg p-4">
                 <div className="font-semibold">{item.className}</div>
-                <div className="text-sm opacity-90">{item.startTime} - {item.endTime}</div>
+                <div className="text-sm opacity-90">{timeLabel(item)}</div>
                 <div className="text-sm opacity-75">📍 {item.room}</div>
                 <div className="text-sm opacity-75">👩‍🏫 {item.teacherName}</div>
               </div>
@@ -161,15 +182,28 @@ export default function StudentSchedulePage() {
         </div>
       )}
 
-      {viewMode === "week" ? (
+      {loadError ? (
+        <div className="bg-red-50 border border-red-200 text-red-700 rounded-lg p-6 text-center">
+          <p className="mb-3">Your schedule could not be loaded.</p>
+          <button onClick={fetchSchedule} className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700">
+            Try again
+          </button>
+        </div>
+      ) : schedule.length === 0 ? (
+        <div className="bg-white rounded-lg shadow p-12 text-center">
+          <div className="text-6xl mb-4">📅</div>
+          <h3 className="text-xl font-semibold mb-2">No classes scheduled</h3>
+          <p className="text-gray-500">You have no current classes with a weekly schedule.</p>
+        </div>
+      ) : viewMode === "week" ? (
         /* Week View - Timetable */
         <div className="bg-white rounded-lg shadow overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[800px]">
+            <table className="w-full min-w-[900px]">
               <thead>
                 <tr className="bg-gray-50 border-b">
                   <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase w-20">Time</th>
-                  {DAYS_OF_WEEK.slice(0, 6).map((day) => (
+                  {DAYS_OF_WEEK.map((day) => (
                     <th key={day} className="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase">
                       {day}
                     </th>
@@ -177,27 +211,47 @@ export default function StudentSchedulePage() {
                 </tr>
               </thead>
               <tbody>
-                {TIME_SLOTS.map((time) => (
-                  <tr key={time} className="border-b">
-                    <td className="px-4 py-2 text-sm font-medium text-gray-500">{time}</td>
-                    {DAYS_OF_WEEK.slice(0, 6).map((day) => {
-                      const classAtTime = schedule.find(
-                        s => s.day === day && s.startTime === time
+                {hourRows.map((hour) => (
+                  <tr key={hour} className="border-b">
+                    <td className="px-4 py-2 text-sm font-medium text-gray-500">
+                      {String(hour).padStart(2, "0")}:00
+                    </td>
+                    {DAYS_OF_WEEK.map((day) => {
+                      // Every class that STARTS within this hour — 17:30 belongs in the 17:00 row.
+                      const classesAtTime = schedule.filter(
+                        (s) => s.day === day && startHour(s.startTime) === hour
                       );
                       return (
-                        <td key={day} className="px-2 py-2">
-                          {classAtTime && (
-                            <div className={`p-2 rounded-lg text-xs ${getStatusColor(classAtTime.status)}`}>
-                              <div className="font-semibold truncate">{classAtTime.className}</div>
-                              <div className="opacity-75">{classAtTime.startTime} - {classAtTime.endTime}</div>
-                              <div className="opacity-75">📍 {classAtTime.room}</div>
+                        <td key={day} className="px-2 py-2 align-top">
+                          {classesAtTime.map((c) => (
+                            <div key={c.id} className={`p-2 mb-1 last:mb-0 rounded-lg text-xs ${slotClass}`}>
+                              <div className="font-semibold truncate">{c.className}</div>
+                              <div className="opacity-75">{timeLabel(c)}</div>
+                              <div className="opacity-75">📍 {c.room}</div>
                             </div>
-                          )}
+                          ))}
                         </td>
                       );
                     })}
                   </tr>
                 ))}
+                {untimed.length > 0 && (
+                  <tr className="border-b bg-gray-50">
+                    <td className="px-4 py-2 text-sm font-medium text-gray-500">Time not set</td>
+                    {DAYS_OF_WEEK.map((day) => (
+                      <td key={day} className="px-2 py-2 align-top">
+                        {untimed
+                          .filter((s) => s.day === day)
+                          .map((c) => (
+                            <div key={c.id} className="p-2 mb-1 last:mb-0 rounded-lg text-xs bg-gray-100 text-gray-800 border-gray-300">
+                              <div className="font-semibold truncate">{c.className}</div>
+                              <div className="opacity-75">📍 {c.room}</div>
+                            </div>
+                          ))}
+                      </td>
+                    ))}
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
@@ -218,8 +272,16 @@ export default function StudentSchedulePage() {
                   {dayClasses.map((item) => (
                     <div key={item.id} className="p-4 hover:bg-gray-50 flex items-center gap-4">
                       <div className="text-center min-w-[80px]">
-                        <div className="text-lg font-bold text-blue-600">{item.startTime}</div>
-                        <div className="text-xs text-gray-500">to {item.endTime}</div>
+                        {item.startTime === SCHEDULE_TIME_UNSET ? (
+                          <div className="text-sm font-medium text-gray-500">Time not set</div>
+                        ) : (
+                          <>
+                            <div className="text-lg font-bold text-blue-600">{item.startTime}</div>
+                            {item.endTime !== SCHEDULE_TIME_UNSET && (
+                              <div className="text-xs text-gray-500">to {item.endTime}</div>
+                            )}
+                          </>
+                        )}
                       </div>
                       <div className="flex-1">
                         <div className="font-semibold text-gray-900">{item.className}</div>
@@ -229,9 +291,6 @@ export default function StudentSchedulePage() {
                           <span>📍 {item.room}</span>
                         </div>
                       </div>
-                      <span className={`px-3 py-1 text-xs font-medium rounded ${getStatusColor(item.status)}`}>
-                        {item.status}
-                      </span>
                     </div>
                   ))}
                 </div>

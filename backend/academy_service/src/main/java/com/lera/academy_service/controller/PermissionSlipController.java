@@ -12,6 +12,7 @@ import com.lera.academy_service.repository.PermissionSlipRepository;
 import com.lera.academy_service.repository.PermissionSlipResponseRepository;
 import com.lera.academy_service.repository.StudentParentRepository;
 import com.lera.academy_service.repository.StudentRepository;
+import com.lera.academy_service.repository.TeacherRepository;
 import com.lera.academy_service.security.AcademyAuthorizationService;
 import com.lera.academy_service.security.AuthUser;
 import com.lera.academy_service.security.CurrentUser;
@@ -60,6 +61,7 @@ public class PermissionSlipController {
     private final EnrollmentRepository enrollmentRepo;
     private final ClassRepository classRepo;
     private final AcademyAuthorizationService authz;
+    private final TeacherRepository teacherRepo;
 
     /** Roles that may create a slip targeting any class / centre. */
     private static final Set<String> ELEVATED_STAFF = Set.of(
@@ -263,9 +265,15 @@ public class PermissionSlipController {
             }
             ClassEntity klass = classRepo.findById(classId).orElseThrow(
                     () -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown classId."));
-            UUID myId = me.getUserId();
-            boolean owns = myId != null
-                    && (myId.equals(klass.getTeacherId()) || myId.equals(klass.getAssistantTeacherId()));
+            // classes.teacher_id / assistant_teacher_id hold teachers.id, NOT the auth user id.
+            // Comparing them with the JWT user id never matched, so no teacher could ever send
+            // a slip. Resolve the caller's teacher row first.
+            UUID myUserId = me.getUserId();
+            UUID myTeacherId = myUserId == null ? null
+                    : teacherRepo.findByUserId(myUserId).map(t -> t.getId()).orElse(null);
+            boolean owns = myTeacherId != null
+                    && (myTeacherId.equals(klass.getTeacherId())
+                        || myTeacherId.equals(klass.getAssistantTeacherId()));
             if (!owns) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                         "You can only send slips for classes you teach.");
@@ -320,7 +328,26 @@ public class PermissionSlipController {
     @GetMapping("/{id}/responses")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','CHAIRMAN','CEO','DIRECTOR','CENTER_MANAGER','TEACHER','STAFF')")
     public ResponseEntity<List<PermissionSlipResponse>> responses(@PathVariable("id") UUID slipId) {
-        return ResponseEntity.ok(responseRepo.findBySlipId(slipId));
+        return ResponseEntity.ok(withStudentNames(responseRepo.findBySlipId(slipId)));
+    }
+
+    /**
+     * Fill the transient {@code studentName} so the staff view can say WHICH child a reply is
+     * for. The row only stores the student id, and the page was showing its first 8 characters.
+     */
+    private List<PermissionSlipResponse> withStudentNames(List<PermissionSlipResponse> rows) {
+        if (rows == null || rows.isEmpty()) return rows;
+        Set<UUID> ids = rows.stream().map(PermissionSlipResponse::getStudentId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        if (ids.isEmpty()) return rows;
+        Map<UUID, String> names = new HashMap<>();
+        for (Student s : studentRepo.findAllById(ids)) {
+            if (s.getFullname() != null) names.put(s.getId(), s.getFullname());
+        }
+        for (PermissionSlipResponse r : rows) {
+            r.setStudentName(names.get(r.getStudentId()));
+        }
+        return rows;
     }
 
     /**
@@ -370,6 +397,14 @@ public class PermissionSlipController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You are not linked to this student.");
         }
 
+        // A class-targeted slip only concerns children in that class. Without this a parent could
+        // record consent for a sibling the activity was never offered to.
+        if (!actingAsStaff && slip.getClassId() != null
+                && !enrollmentRepo.existsByStudentIdAndClassId(studentId, slip.getClassId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "This slip is for a class this student is not in.");
+        }
+
         PermissionSlipResponse rec = responseRepo
                 .findBySlipIdAndStudentId(slipId, studentId)
                 .orElseGet(PermissionSlipResponse::new);
@@ -397,7 +432,24 @@ public class PermissionSlipController {
     @GetMapping("/me/responses")
     public ResponseEntity<List<PermissionSlipResponse>> myResponses() {
         UUID me = CurrentUser.id().orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
-        return ResponseEntity.ok(responseRepo.findByParentId(me));
+        // Consent is recorded once per (slip, student), so the answer that counts for a child may
+        // have been given by the OTHER parent. Returning only rows this user wrote made that
+        // answer invisible, and replying again silently replaced it. Include every answer
+        // recorded for the caller's own linked children; parentId on each row says who gave it.
+        Map<UUID, PermissionSlipResponse> out = new LinkedHashMap<>();
+        for (PermissionSlipResponse r : responseRepo.findByParentId(me)) {
+            out.put(r.getId(), r);
+        }
+        Set<UUID> myChildren = new HashSet<>();
+        for (StudentParent sp : studentParentRepo.findByParentId(me)) {
+            if (sp.getStudentId() != null) myChildren.add(sp.getStudentId());
+        }
+        if (!myChildren.isEmpty()) {
+            for (PermissionSlipResponse r : responseRepo.findByStudentIdIn(myChildren)) {
+                out.putIfAbsent(r.getId(), r);
+            }
+        }
+        return ResponseEntity.ok(new ArrayList<>(out.values()));
     }
 
     private static UUID parseUuid(Object o) {

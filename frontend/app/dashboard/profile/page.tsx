@@ -251,7 +251,12 @@ export default function ProfilePage() {
               ["Student code", studentSelf.studentCode],
               ["Grade", studentSelf.grade],
               ["School", studentSelf.schoolName],
-              ["Centre", studentSelf.centerName || studentSelf.centerId],
+              // The student row holds only a centre id — never print that UUID. The account
+              // record has the centre's name; use it when it is the same centre, else omit.
+              ["Centre", studentSelf.centerName ||
+                (user?.centerName && user?.centerId && String(user.centerId) === String(studentSelf.centerId)
+                  ? user.centerName
+                  : null)],
               ["Enrolled", studentSelf.enrollmentDate && fmtDate(studentSelf.enrollmentDate)],
               ["Status", studentSelf.status],
             ] as [string, any][]).filter(([, v]) => v).map(([label, value]) => (

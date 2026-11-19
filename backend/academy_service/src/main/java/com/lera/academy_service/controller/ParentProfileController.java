@@ -115,8 +115,59 @@ public class ParentProfileController {
                     p.setUserId(uid);
                     return p;
                 }))
+                .map(ParentProfileController::withoutStaffNotes)
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.status(HttpStatus.UNAUTHORIZED).build());
+    }
+
+    /**
+     * A parent edits their OWN profile extras. The row is always the one keyed on the caller's
+     * JWT user id — the body cannot name another profile or user — and is created on first save,
+     * because most parents have no ParentProfile row until they fill this in. Name, email and
+     * phone are not here: they live on the identity user record ({@code PUT /api/users/me/settings}).
+     *
+     * <p>{@code notes} is deliberately not writable here: it is the staff-side note about the family.
+     */
+    @PutMapping({"/self", "/me"})
+    public ResponseEntity<ParentProfile> updateParentSelf(@RequestBody Map<String, Object> body) {
+        UUID uid = CurrentUser.id()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        ParentProfile parent = parentProfileRepository.findByUserId(uid).orElseGet(() -> {
+            // Only a parent gets a profile row created here. The class-level role list also admits
+            // teachers, staff and students, and a row for one of them would list them as a parent.
+            String role = CurrentUser.role();
+            if (!"PARENT".equalsIgnoreCase(role)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only a parent account has a parent profile");
+            }
+            ParentProfile p = new ParentProfile();
+            p.setUserId(uid);
+            return p;
+        });
+        if (body.containsKey("occupation")) parent.setOccupation(trimmed(body.get("occupation"), 255));
+        if (body.containsKey("company")) parent.setCompany(trimmed(body.get("company"), 255));
+        if (body.containsKey("educationLevel")) parent.setEducationLevel(trimmed(body.get("educationLevel"), 100));
+        if (body.containsKey("preferredContactMethod")) {
+            parent.setPreferredContactMethod(trimmed(body.get("preferredContactMethod"), 50));
+        }
+        if (body.containsKey("preferredLanguage")) {
+            parent.setPreferredLanguage(trimmed(body.get("preferredLanguage"), 50));
+        }
+        return ResponseEntity.ok(withoutStaffNotes(parentProfileRepository.save(parent)));
+    }
+
+    /** The parent's own view of their profile: a copy without the staff-side note about the family. */
+    private static ParentProfile withoutStaffNotes(ParentProfile source) {
+        ParentProfile copy = new ParentProfile();
+        org.springframework.beans.BeanUtils.copyProperties(source, copy, "notes");
+        return copy;
+    }
+
+    /** Blank → null (so a field can be cleared); otherwise trimmed and capped to the column width. */
+    private static String trimmed(Object value, int max) {
+        if (value == null) return null;
+        String v = String.valueOf(value).trim();
+        if (v.isEmpty()) return null;
+        return v.length() > max ? v.substring(0, max) : v;
     }
 
     @GetMapping

@@ -193,6 +193,24 @@ public class ClassSessionController {
     @PostMapping
     @PreAuthorize(AcademyRoles.STAFF)
     public ResponseEntity<ClassSession> createSession(@Valid @RequestBody ClassSession session) {
+        // A session's times decide the hours a teacher is paid for once it is completed (they are
+        // forwarded to attendance_service, which derives durationHours from them). When the caller
+        // does not send them, take them from the class record — and refuse to save rather than
+        // invent a slot when the class has none recorded either.
+        if (session.getStartTime() == null || session.getEndTime() == null) {
+            ClassEntity cls = session.getClassId() == null ? null
+                    : classRepository.findById(session.getClassId()).orElse(null);
+            if (session.getStartTime() == null && cls != null) {
+                session.setStartTime(cls.getScheduleTimeStart());
+            }
+            if (session.getEndTime() == null && cls != null) {
+                session.setEndTime(cls.getScheduleTimeEnd());
+            }
+            if (session.getStartTime() == null || session.getEndTime() == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "This class has no start/end time recorded. Set the class schedule times before creating a session.");
+            }
+        }
         ClassSession saved = classSessionRepository.save(session);
         classSessionPayrollBridgeService.syncIfCompleted(saved);
         return ResponseEntity.ok(saved);

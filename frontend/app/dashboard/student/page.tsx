@@ -7,7 +7,12 @@ import Cookies from "js-cookie";
 import { apiFetch, hasAuthSession } from "../../../lib/api";
 import {
   computeAttendanceRate,
+  isCurrentEnrollment,
+  loadMyClasses,
+  loadSubmissionsForStudent,
   resolveMyStudentId,
+  weeklySlotsFromClasses,
+  workStateByAssignment,
 } from "../../../lib/student-context";
 import { useLanguage } from "../../context/LanguageContext";
 
@@ -16,11 +21,17 @@ export default function StudentDashboard() {
   const { t } = useLanguage();
   const [user, setUser] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [statsData, setStatsData] = useState({
-    myCourses: 0,
+  // null = could not be worked out (shown as "—"), never a made-up 0.
+  const [statsData, setStatsData] = useState<{
+    myCourses: number | null;
+    attendanceRate: number;
+    upcomingClasses: number | null;
+    assignmentsDue: number | null;
+  }>({
+    myCourses: null,
     attendanceRate: 0,
-    upcomingClasses: 0,
-    assignmentsDue: 0,
+    upcomingClasses: null,
+    assignmentsDue: null,
   });
 
   const quickActions = [
@@ -36,30 +47,49 @@ export default function StudentDashboard() {
 
   const fetchStudentStats = async (studentId: string | number) => {
     try {
-      const [enrollments, assignments, schedules] = await Promise.all([
-        apiFetch(`/api/enrollments?studentId=${studentId}`).catch(() => []),
-        apiFetch(`/api/assignments?studentId=${studentId}`).catch(() => []),
-        apiFetch(`/api/schedules/student/${studentId}`).catch(() => []),
-      ]);
+      const sid = String(studentId);
+      // Current classes only — class-history also returns dropped and completed enrolments.
+      const currentClasses = (await loadMyClasses(sid)).filter((c) =>
+        isCurrentEnrollment(c.enrollmentStatus)
+      );
+      const currentClassIds = new Set(currentClasses.map((c) => c.id));
 
-      const pendingAssignments = Array.isArray(assignments)
-        ? assignments.filter((a: any) => a.status === 'pending' || !a.submittedAt).length
-        : 0;
+      // Classes per week, from the real recurring schedule on each class (schedule days + time) —
+      // the same source as the My Schedule page. /api/schedules/student reads a separate
+      // class_schedules table that the class forms do not fill in, so it stayed at 0.
+      const weeklyClasses = weeklySlotsFromClasses(currentClasses).length;
 
-      // Classes this week. The schedule endpoint returns weekly recurring slots (day/startTime,
-      // no `date`), so the old `new Date(s.date) > now` was always Invalid Date → 0. Count a slot
-      // as upcoming when it has no concrete date (recurring) or its date is in the future.
-      const upcoming = Array.isArray(schedules)
-        ? schedules.filter((s: any) => !s.date || new Date(s.date) > new Date()).length
-        : 0;
+      // An assignment is still due when the student has NOT handed it in. That is recorded on
+      // the submission, not the assignment — if either list cannot be read, show "—".
+      let assignmentsDue: number | null = null;
+      try {
+        const [assignments, submissions] = await Promise.all([
+          apiFetch(`/api/assignments?studentId=${sid}`),
+          loadSubmissionsForStudent(sid),
+        ]);
+        const rows = Array.isArray(assignments)
+          ? assignments
+          : Array.isArray(assignments?.content)
+            ? assignments.content
+            : [];
+        const work = workStateByAssignment(submissions);
+        assignmentsDue = rows.filter(
+          (a: { id: number | string; classId?: string; isPublished?: boolean | null }) =>
+            a.isPublished !== false &&
+            (!a.classId || currentClassIds.has(String(a.classId))) &&
+            !work.has(String(a.id))
+        ).length;
+      } catch {
+        assignmentsDue = null;
+      }
 
       const attendanceRate = await computeAttendanceRate(String(studentId));
 
       setStatsData({
-        myCourses: Array.isArray(enrollments) ? enrollments.length : 0,
+        myCourses: currentClasses.length,
         attendanceRate,
-        upcomingClasses: upcoming,
-        assignmentsDue: pendingAssignments,
+        upcomingClasses: weeklyClasses,
+        assignmentsDue,
       });
     } catch (error) {
       console.error("Error fetching student stats:", error);
@@ -91,10 +121,10 @@ export default function StudentDashboard() {
   }, [router]);
 
   const stats = [
-    { label: t("myCourses"), value: statsData.myCourses.toString(), icon: "📚", color: "bg-blue-500" },
+    { label: t("myCourses"), value: statsData.myCourses?.toString() ?? "—", icon: "📚", color: "bg-blue-500" },
     { label: t("attendanceRate"), value: `${statsData.attendanceRate}%`, icon: "✅", color: "bg-green-500" },
-    { label: t("upcomingClasses"), value: statsData.upcomingClasses.toString(), icon: "📅", color: "bg-purple-500" },
-    { label: t("assignmentsDue"), value: statsData.assignmentsDue.toString(), icon: "📝", color: "bg-orange-500" },
+    { label: t("upcomingClasses"), value: statsData.upcomingClasses?.toString() ?? "—", icon: "📅", color: "bg-purple-500" },
+    { label: t("assignmentsDue"), value: statsData.assignmentsDue?.toString() ?? "—", icon: "📝", color: "bg-orange-500" },
   ];
 
   if (loading) {

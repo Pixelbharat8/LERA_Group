@@ -11,6 +11,10 @@ export type ParentProfileRow = {
   userId: string;
   occupation?: string;
   company?: string;
+  educationLevel?: string;
+  /** email | phone | sms | whatsapp */
+  preferredContactMethod?: string;
+  preferredLanguage?: string;
 };
 
 export type ParentChildRow = {
@@ -22,6 +26,8 @@ export type ParentChildRow = {
   status?: string;
   avatarUrl?: string;
   className?: string;
+  /** The student's school grade/level as recorded on the student record, when there is one. */
+  grade?: string;
 };
 
 /**
@@ -57,6 +63,7 @@ export async function loadMyChildren(): Promise<ParentChildRow[]> {
     base.map(async (child) => {
       const student = (await apiFetch(`/api/students/${child.id}`).catch(() => null)) as {
         centerId?: string;
+        grade?: string;
       } | null;
       const centerId = student?.centerId ? String(student.centerId) : child.centerId;
       let centerName = child.centerName;
@@ -72,15 +79,22 @@ export async function loadMyChildren(): Promise<ParentChildRow[]> {
       const className =
         child.className ||
         (Array.isArray(history) && history.length > 0 ? history[0].className : undefined);
-      return { ...child, centerId, centerName, className };
+      return { ...child, centerId, centerName, className, grade: student?.grade || child.grade };
     })
   );
 }
 
 export type ChildTeacherContact = {
+  /** The teacher's auth user id — what messaging and meeting requests address. */
   id: string;
   fullname: string;
-  email: string;
+  /**
+   * Not available to parents. The only teacher record a parent may read is the deliberately
+   * minimal contact card (name + user id + photo); a teacher's email and phone are staff-only.
+   * Kept optional so callers render nothing rather than an empty row — parents reach a teacher
+   * through in-app messages.
+   */
+  email?: string;
   phone?: string;
   className?: string;
 };
@@ -105,20 +119,14 @@ export async function loadTeachersForChild(studentId: string): Promise<ChildTeac
       // allowed the full teacher entity (salary/PII), so use /contact, not /{id}.
       const teacher = (await apiFetch(`/api/teachers/${cls.teacherId}/contact`, {}, { silent: true }).catch(
         () => null
-      )) as { userId?: string; fullname?: string } | null;
+      )) as { userId?: string; fullname?: string; displayNameVi?: string } | null;
       if (!teacher?.userId) continue;
-      const user = (await apiFetch(`/api/users/${teacher.userId}`, {}, { silent: true }).catch(() => null)) as {
-        fullname?: string;
-        name?: string;
-        email?: string;
-        phone?: string;
-      } | null;
+      // The contact card already carries the teacher's display name. This used to follow up
+      // with GET /api/users/{id} for email/phone, which is (correctly) 403 for a parent — one
+      // failed request per teacher, and a contact card with an empty email row.
       byUserId.set(String(teacher.userId), {
         id: String(teacher.userId),
-        fullname:
-          user?.fullname || user?.name || teacher.fullname || user?.email?.split("@")[0] || "Teacher",
-        email: user?.email || "",
-        phone: user?.phone,
+        fullname: teacher.fullname || teacher.displayNameVi || "Teacher",
         className: cls.name,
       });
     } catch {

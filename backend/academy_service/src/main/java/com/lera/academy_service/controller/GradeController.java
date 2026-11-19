@@ -188,6 +188,14 @@ public class GradeController {
             r.setPassed(passing != null ? score.compareTo(passing) >= 0 : pct.compareTo(BigDecimal.valueOf(50)) >= 0);
             r.setGrade(letterGrade(pct));
             r.setGradedAt(LocalDateTime.now());
+            // Same as a result saved through /api/exam-results: it is GRADED, out of the exam's
+            // max score, by the logged-in user. Without these the gradebook's rows had a null
+            // status (missing from "Graded" counts) and no grader name.
+            r.setStatus("GRADED");
+            if (exam.getMaxScore() != null && exam.getMaxScore().signum() > 0) {
+                r.setMaxScore(exam.getMaxScore());
+            }
+            com.lera.academy_service.security.CurrentUser.id().ifPresent(r::setGradedBy);
             examResultRepository.save(r);
             saved++;
             gradedStudentIds.add(sid);

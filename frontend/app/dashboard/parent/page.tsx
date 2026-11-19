@@ -16,6 +16,16 @@ import {
 } from "../../../lib/lera-modules";
 import { useLanguage } from "../../context/LanguageContext";
 
+type InvoiceRow = {
+  status?: string;
+  totalAmount?: number | string;
+  paidAmount?: number | string | null;
+  balance?: number | string | null;
+};
+
+/** Invoices in these states have nothing left to pay. */
+const SETTLED_INVOICE_STATUSES = ["PAID", "CANCELLED", "CANCELED", "REFUNDED", "VOID"];
+
 export default function ParentDashboard() {
   const router = useRouter();
   const { t, language } = useLanguage();
@@ -25,7 +35,7 @@ export default function ParentDashboard() {
     children: 0,
     avgAttendance: 0,
     upcomingFees: 0,
-    messages: 0,
+    unreadNotifications: 0,
   });
 
   const quickActionsAll = [
@@ -63,20 +73,35 @@ export default function ParentDashboard() {
 
       const [children, invoices, messages, avgAttendance] = await Promise.all([
         loadMyChildren(),
-        apiFetch(`/api/invoices?parentId=${parentUserId}&status=pending`).catch(() => []),
+        // No status filter: the server matches it exactly, so "pending" dropped part-paid and
+        // overdue invoices — the ones a parent most needs counted. Filter here instead.
+        apiFetch(`/api/invoices?parentId=${parentUserId}`).catch(() => []),
         apiFetch(`/api/messages/unread?userId=${parentUserId}`).catch(() => []),
         computeMyChildrenAvgAttendance(),
       ]);
 
-      const totalPending = Array.isArray(invoices)
-        ? invoices.reduce((sum: number, inv: { amount?: number }) => sum + (inv.amount || 0), 0)
-        : 0;
+      // An invoice carries totalAmount / paidAmount / balance — there is no `amount` field, so
+      // this tile used to read ₫0 whatever was owed. Count what is still OUTSTANDING: the
+      // balance when the server resolved it, otherwise total minus what has been paid.
+      const invoiceRows: InvoiceRow[] = Array.isArray(invoices)
+        ? invoices
+        : Array.isArray(invoices?.content)
+          ? invoices.content
+          : [];
+      const totalPending = invoiceRows
+        .filter((inv) => !SETTLED_INVOICE_STATUSES.includes(String(inv.status || "").toUpperCase()))
+        .reduce((sum, inv) => {
+          const total = Number(inv.totalAmount) || 0;
+          const owed =
+            inv.balance != null ? Number(inv.balance) || 0 : Math.max(total - (Number(inv.paidAmount) || 0), 0);
+          return sum + owed;
+        }, 0);
 
       setStatsData({
         children: children.length,
         avgAttendance,
         upcomingFees: totalPending,
-        messages: Array.isArray(messages) ? messages.length : 0,
+        unreadNotifications: Array.isArray(messages) ? messages.length : 0,
       });
     } catch (error) {
       console.error("Error fetching parent stats:", error);
@@ -96,11 +121,19 @@ export default function ParentDashboard() {
     setLoading(false);
   }, [router]);
 
-  const stats = [
+  const stats: { label: string; value: string; icon: string; color: string; href?: string }[] = [
     { label: t("children"), value: statsData.children.toString(), icon: "👨‍👧‍👦", color: "bg-blue-500" },
     { label: t("avgAttendance"), value: `${statsData.avgAttendance}%`, icon: "✅", color: "bg-green-500" },
     { label: t("upcomingFees"), value: formatCurrency(statsData.upcomingFees), icon: "💰", color: "bg-orange-500" },
-    { label: t("messages"), value: statsData.messages.toString(), icon: "💬", color: "bg-purple-500" },
+    // /api/messages/unread returns unread NOTIFICATIONS, not chat messages, so the tile says so
+    // and opens the notifications list rather than implying unread chat.
+    {
+      label: language === "VI" ? "Thông báo chưa đọc" : "Unread notifications",
+      value: statsData.unreadNotifications.toString(),
+      icon: "🔔",
+      color: "bg-purple-500",
+      href: "/dashboard/notifications",
+    },
   ];
 
   if (loading) {
@@ -111,14 +144,17 @@ export default function ParentDashboard() {
     <div className="p-6 space-y-6">
       <div><h1 className="text-3xl font-bold text-gray-800">{t("parentDashboard")}</h1><p className="text-gray-600">{t("monitorProgress")}</p></div>
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        {stats.map((s, i) => (
-          <div key={i} className="dash-card p-6 hover:shadow-xl transition-shadow">
-            <div className="flex items-center justify-between">
-              <div><p className="text-gray-500 text-sm">{s.label}</p><p className="text-3xl font-bold">{s.value}</p></div>
-              <div className={`${s.color} p-4 rounded-full text-2xl`}>{s.icon}</div>
+        {stats.map((s, i) => {
+          const card = (
+            <div className="dash-card p-6 hover:shadow-xl transition-shadow">
+              <div className="flex items-center justify-between">
+                <div><p className="text-gray-500 text-sm">{s.label}</p><p className="text-3xl font-bold">{s.value}</p></div>
+                <div className={`${s.color} p-4 rounded-full text-2xl`}>{s.icon}</div>
+              </div>
             </div>
-          </div>
-        ))}
+          );
+          return s.href ? <Link key={i} href={s.href}>{card}</Link> : <div key={i}>{card}</div>;
+        })}
       </div>
       <div className="dash-card p-6 space-y-6">
         <div>

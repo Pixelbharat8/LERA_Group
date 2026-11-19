@@ -2,12 +2,17 @@ package com.lera.academy_service.controller;
 
 import com.lera.academy_service.entity.ClassEntity;
 import com.lera.academy_service.entity.PermissionSlip;
+import com.lera.academy_service.entity.PermissionSlipResponse;
+import com.lera.academy_service.entity.Student;
+import com.lera.academy_service.entity.StudentParent;
+import com.lera.academy_service.entity.Teacher;
 import com.lera.academy_service.repository.ClassRepository;
 import com.lera.academy_service.repository.EnrollmentRepository;
 import com.lera.academy_service.repository.PermissionSlipRepository;
 import com.lera.academy_service.repository.PermissionSlipResponseRepository;
 import com.lera.academy_service.repository.StudentParentRepository;
 import com.lera.academy_service.repository.StudentRepository;
+import com.lera.academy_service.repository.TeacherRepository;
 import com.lera.academy_service.security.AuthUser;
 import com.lera.academy_service.service.PermissionSlipNotifier;
 import org.junit.jupiter.api.AfterEach;
@@ -57,6 +62,7 @@ class PermissionSlipControllerTest {
     @Mock private StudentRepository studentRepo;
     @Mock private EnrollmentRepository enrollmentRepo;
     @Mock private ClassRepository classRepo;
+    @Mock private TeacherRepository teacherRepo;
 
     @InjectMocks private PermissionSlipController controller;
 
@@ -121,9 +127,11 @@ class PermissionSlipControllerTest {
         UUID me = UUID.randomUUID();
         UUID classId = UUID.randomUUID();
         login("TEACHER", me, null);
+        // classes.teacher_id holds teachers.id, which is a different UUID from the JWT user id.
+        UUID myTeacherId = teacherRowFor(me);
         ClassEntity klass = new ClassEntity();
         klass.setId(classId);
-        klass.setTeacherId(me);
+        klass.setTeacherId(myTeacherId);
         when(classRepo.findById(classId)).thenReturn(Optional.of(klass));
         lenient().when(slipRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
@@ -141,7 +149,7 @@ class PermissionSlipControllerTest {
         ClassEntity klass = new ClassEntity();
         klass.setId(classId);
         klass.setTeacherId(UUID.randomUUID());
-        klass.setAssistantTeacherId(me);
+        klass.setAssistantTeacherId(teacherRowFor(me));
         when(classRepo.findById(classId)).thenReturn(Optional.of(klass));
         lenient().when(slipRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
@@ -156,6 +164,7 @@ class PermissionSlipControllerTest {
         UUID me = UUID.randomUUID();
         UUID foreignClass = UUID.randomUUID();
         login("TEACHER", me, null);
+        teacherRowFor(me);
         ClassEntity klass = new ClassEntity();
         klass.setId(foreignClass);
         klass.setTeacherId(UUID.randomUUID());
@@ -168,6 +177,50 @@ class PermissionSlipControllerTest {
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("classes you teach");
         verify(slipRepo, never()).save(any());
+    }
+
+    /**
+     * The original defect: the check compared the JWT user id with classes.teacher_id. A class
+     * whose teacher_id merely equals the caller's USER id is not theirs — ownership goes through
+     * the teachers row.
+     */
+    @Test
+    void create_teacher_ownershipIsByTeacherRow_notByUserId() {
+        UUID me = UUID.randomUUID();
+        UUID classId = UUID.randomUUID();
+        login("TEACHER", me, null);
+        teacherRowFor(me);
+        ClassEntity klass = new ClassEntity();
+        klass.setId(classId);
+        klass.setTeacherId(me); // user id sitting in a teachers.id column — must not match
+        when(classRepo.findById(classId)).thenReturn(Optional.of(klass));
+
+        PermissionSlip slip = new PermissionSlip();
+        slip.setTitle("Field trip");
+        slip.setClassId(classId);
+        assertThatThrownBy(() -> controller.create(slip))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("classes you teach");
+        verify(slipRepo, never()).save(any());
+    }
+
+    @Test
+    void create_teacherUserWithNoTeacherRow_isRefused() {
+        UUID me = UUID.randomUUID();
+        UUID classId = UUID.randomUUID();
+        login("TEACHER", me, null);
+        when(teacherRepo.findByUserId(me)).thenReturn(Optional.empty());
+        ClassEntity klass = new ClassEntity();
+        klass.setId(classId);
+        klass.setTeacherId(UUID.randomUUID());
+        when(classRepo.findById(classId)).thenReturn(Optional.of(klass));
+
+        PermissionSlip slip = new PermissionSlip();
+        slip.setTitle("Field trip");
+        slip.setClassId(classId);
+        assertThatThrownBy(() -> controller.create(slip))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("classes you teach");
     }
 
     @Test
@@ -266,7 +319,89 @@ class PermissionSlipControllerTest {
         assertThat(resp.getStatusCode().value()).isEqualTo(404);
     }
 
+    // ---------- responses ----------
+
+    @Test
+    void responses_carryTheStudentName() {
+        login("DIRECTOR", UUID.randomUUID(), null);
+        UUID slipId = UUID.randomUUID();
+        UUID studentId = UUID.randomUUID();
+        PermissionSlipResponse r = new PermissionSlipResponse();
+        r.setId(UUID.randomUUID());
+        r.setSlipId(slipId);
+        r.setStudentId(studentId);
+        r.setResponse("YES");
+        Student st = new Student();
+        st.setId(studentId);
+        st.setFullname("Nguyen Van A");
+        when(responseRepo.findBySlipId(slipId)).thenReturn(List.of(r));
+        when(studentRepo.findAllById(any())).thenReturn(List.of(st));
+
+        var body = controller.responses(slipId).getBody();
+        assertThat(body).hasSize(1);
+        assertThat(body.get(0).getStudentName()).isEqualTo("Nguyen Van A");
+    }
+
+    @Test
+    void myResponses_includeTheOtherGuardiansAnswerForMyChild() {
+        UUID me = UUID.randomUUID();
+        UUID coParent = UUID.randomUUID();
+        UUID child = UUID.randomUUID();
+        login("PARENT", me, null);
+
+        StudentParent link = new StudentParent();
+        link.setStudentId(child);
+        link.setParentId(me);
+        when(studentParentRepo.findByParentId(me)).thenReturn(List.of(link));
+
+        PermissionSlipResponse theirs = new PermissionSlipResponse();
+        theirs.setId(UUID.randomUUID());
+        theirs.setSlipId(UUID.randomUUID());
+        theirs.setStudentId(child);
+        theirs.setParentId(coParent);
+        theirs.setResponse("NO");
+        when(responseRepo.findByParentId(me)).thenReturn(List.of());
+        when(responseRepo.findByStudentIdIn(any())).thenReturn(List.of(theirs));
+
+        var body = controller.myResponses().getBody();
+        assertThat(body).containsExactly(theirs);
+    }
+
+    @Test
+    void respond_classSlip_refusesAChildWhoIsNotInThatClass() {
+        UUID me = UUID.randomUUID();
+        UUID child = UUID.randomUUID();
+        UUID slipId = UUID.randomUUID();
+        UUID classId = UUID.randomUUID();
+        login("PARENT", me, null);
+
+        PermissionSlip slip = new PermissionSlip();
+        slip.setId(slipId);
+        slip.setStatus("OPEN");
+        slip.setClassId(classId);
+        when(slipRepo.findById(slipId)).thenReturn(Optional.of(slip));
+        when(studentParentRepo.existsByStudentIdAndParentId(child, me)).thenReturn(true);
+        when(enrollmentRepo.existsByStudentIdAndClassId(child, classId)).thenReturn(false);
+
+        java.util.Map<String, Object> body = new java.util.HashMap<>();
+        body.put("studentId", child.toString());
+        body.put("response", "YES");
+        assertThatThrownBy(() -> controller.respond(slipId, body))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("not in");
+        verify(responseRepo, never()).save(any());
+    }
+
     // ---------- helpers ----------
+
+    /** Give the user a teachers row and return its id (deliberately not the user id). */
+    private UUID teacherRowFor(UUID userId) {
+        Teacher t = new Teacher();
+        t.setId(UUID.randomUUID());
+        t.setUserId(userId);
+        when(teacherRepo.findByUserId(userId)).thenReturn(Optional.of(t));
+        return t.getId();
+    }
 
     private static PermissionSlip wholeSchool() {
         PermissionSlip s = new PermissionSlip();

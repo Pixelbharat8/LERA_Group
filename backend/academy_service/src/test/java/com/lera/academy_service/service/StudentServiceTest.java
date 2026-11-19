@@ -199,4 +199,61 @@ class StudentServiceTest {
             assertNotNull(s.getCreatedAt());
         });
     }
+
+    // --- self-service profile edit -------------------------------------------------------
+
+    @Test
+    void updateSelf_changesOnlyTheSelfServiceFields_onTheCallersOwnRow() {
+        UUID userId = UUID.randomUUID();
+        UUID centerId = testStudent.getCenterId();
+        testStudent.setUserId(userId);
+        testStudent.setPhone("0900000000");
+        when(studentRepository.findByUserId(userId)).thenReturn(Optional.of(testStudent));
+        when(studentRepository.save(any(Student.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Optional<Student> result = studentService.updateSelf(userId,
+                new StudentService.SelfProfileUpdate(" 0911222333 ", null, "Tran Thi B", "0988777666"));
+
+        assertTrue(result.isPresent());
+        Student saved = result.get();
+        assertEquals("0911222333", saved.getPhone());
+        assertEquals("Tran Thi B", saved.getEmergencyContactName());
+        assertEquals("0988777666", saved.getEmergencyContactPhone());
+        // Staff-managed fields are untouched.
+        assertEquals("Nguyen Van A", saved.getFullname());
+        assertEquals("student@lera.com", saved.getEmail());
+        assertEquals("STU-001", saved.getStudentCode());
+        assertEquals(centerId, saved.getCenterId());
+        assertEquals("ACTIVE", saved.getStatus());
+        verify(studentRepository).findByUserId(userId);
+        verify(studentRepository, never()).findById(any());
+    }
+
+    @Test
+    void updateSelf_blankClearsAValue_andNullLeavesItAlone() {
+        UUID userId = UUID.randomUUID();
+        testStudent.setUserId(userId);
+        testStudent.setPhone("0900000000");
+        testStudent.setEmergencyContactName("Tran Thi B");
+        when(studentRepository.findByUserId(userId)).thenReturn(Optional.of(testStudent));
+        when(studentRepository.save(any(Student.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        Student saved = studentService.updateSelf(userId,
+                new StudentService.SelfProfileUpdate("  ", null, null, null)).orElseThrow();
+
+        assertNull(saved.getPhone());
+        assertEquals("Tran Thi B", saved.getEmergencyContactName());
+    }
+
+    @Test
+    void updateSelf_returnsEmpty_andSavesNothing_whenTheCallerHasNoStudentRow() {
+        UUID userId = UUID.randomUUID();
+        when(studentRepository.findByUserId(userId)).thenReturn(Optional.empty());
+
+        Optional<Student> result = studentService.updateSelf(userId,
+                new StudentService.SelfProfileUpdate("0911222333", null, null, null));
+
+        assertTrue(result.isEmpty());
+        verify(studentRepository, never()).save(any());
+    }
 }

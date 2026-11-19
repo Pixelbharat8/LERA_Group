@@ -30,8 +30,14 @@ interface Student {
   fullname: string;
   studentCode: string;
   email?: string;
-  attendanceRate?: number;
-  currentGrade?: string;
+  /** users.id of the student's own login, when they have one — what Connect messages. */
+  userId?: string;
+}
+
+/** Marks recorded for one student in the selected class's sessions. */
+interface AttendanceTally {
+  attended: number; // PRESENT + LATE, the same rule the backend's attendance summary uses
+  total: number; // every mark recorded (present, late, absent, excused)
 }
 
 interface Session {
@@ -80,6 +86,7 @@ export default function TeacherClassesPage() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [materials, setMaterials] = useState<Material[]>([]);
   const [grades, setGrades] = useState<GradeRow[]>([]);
+  const [attendance, setAttendance] = useState<Record<string, AttendanceTally>>({});
   const [detailLoading, setDetailLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<"students" | "sessions" | "materials" | "grades">("students");
 
@@ -151,6 +158,7 @@ export default function TeacherClassesPage() {
     setSessions([]);
     setMaterials([]);
     setGrades([]);
+    setAttendance({});
     try {
       const [enrollments, sessionList, lessonPlans] = await Promise.all([
         apiFetch(`/api/enrollments?classId=${classId}`, {}, { silent: true }).catch(() => []),
@@ -202,10 +210,26 @@ export default function TeacherClassesPage() {
         fullname: s.fullname || s.fullName || "Unknown",
         studentCode: s.studentCode || s.student_code || "",
         email: s.email || "",
-        attendanceRate: s.attendanceRate || 0,
-        currentGrade: s.currentGrade || s.grade || "N/A",
+        userId: s.userId ? String(s.userId) : undefined,
       }));
       setClassStudents(validStudents);
+
+      // --- Attendance (real): each student's recorded marks in THIS class's sessions ---
+      const classSessionIds = new Set(sList.map((x) => x.id));
+      const tallies = await Promise.all(
+        validStudents.map(async (st) => {
+          const rows = await apiFetch(`/api/session-attendance/student/${st.id}`, {}, { silent: true }).catch(() => null);
+          if (!Array.isArray(rows)) return null; // could not load — show "—", not 0%
+          const mine = rows.filter((r: any) => r?.sessionId && classSessionIds.has(String(r.sessionId)));
+          const attended = mine.filter((r: any) => ["PRESENT", "LATE"].includes(String(r.status).toUpperCase())).length;
+          return { id: st.id, tally: { attended, total: mine.length } };
+        })
+      );
+      const tallyMap: Record<string, AttendanceTally> = {};
+      tallies.forEach((t) => {
+        if (t) tallyMap[t.id] = t.tally;
+      });
+      setAttendance(tallyMap);
 
       // --- Grades (real, per student for this class) ---
       const gradeRows: GradeRow[] = await Promise.all(
@@ -241,8 +265,9 @@ export default function TeacherClassesPage() {
 
   const messageAll = () => {
     if (!selectedClass) return;
-    // Open the messaging surface scoped to this class so the teacher can broadcast.
-    window.location.href = `/dashboard/connect?classId=${selectedClass.id}&className=${encodeURIComponent(selectedClass.className)}`;
+    // The teacher messages page is where a class's students and parents can be written to;
+    // Connect has no class broadcast.
+    window.location.href = "/dashboard/teacher/messages";
   };
 
   const materialIcon = (type: Material["type"]) =>
@@ -258,11 +283,32 @@ export default function TeacherClassesPage() {
     }
   };
 
-  const getGradeColor = (grade: string) => {
-    if (grade.startsWith("A")) return "text-green-600 bg-green-100";
-    if (grade.startsWith("B")) return "text-blue-600 bg-blue-100";
-    if (grade.startsWith("C")) return "text-yellow-600 bg-yellow-100";
-    return "text-red-600 bg-red-100";
+  /** Attendance rate for a student in the selected class, or null when no marks are recorded. */
+  const attendanceRateOf = (studentId: string): number | null => {
+    const t = attendance[studentId];
+    return t && t.total > 0 ? Math.round((t.attended / t.total) * 100) : null;
+  };
+
+  const renderAttendance = (studentId: string) => {
+    const rate = attendanceRateOf(studentId);
+    if (rate === null) return <span className="text-gray-400">—</span>;
+    const t = attendance[studentId];
+    return (
+      <span className={`text-sm font-medium ${rate >= 90 ? "text-green-600" : rate >= 80 ? "text-yellow-600" : "text-red-600"}`}>
+        {rate}% <span className="text-xs font-normal text-gray-400">({t.attended}/{t.total})</span>
+      </span>
+    );
+  };
+
+  /** Average exam score (%) for a student in the selected class, from their recorded results. */
+  const renderAverage = (studentId: string) => {
+    const g = grades.find((row) => row.studentId === studentId);
+    if (!g || g.average === null) return <span className="text-gray-400">—</span>;
+    return (
+      <span className={`text-sm font-medium ${g.average >= 80 ? "text-green-600" : g.average >= 50 ? "text-yellow-600" : "text-red-600"}`}>
+        {g.average}%
+      </span>
+    );
   };
 
   const [viewingStudent, setViewingStudent] = useState<Student | null>(null);
@@ -272,8 +318,10 @@ export default function TeacherClassesPage() {
   };
 
   const handleMessageStudent = (student: Student) => {
-    // Redirect to connect page with pre-selected user
-    window.location.href = `/dashboard/connect?userId=${student.id}&userName=${encodeURIComponent(student.fullname)}`;
+    // Connect opens (or starts) the direct conversation with this USER id. A student record's
+    // own id is not a user id, so the button is only offered when the student has a login.
+    if (!student.userId) return;
+    window.location.href = `/dashboard/connect?userId=${encodeURIComponent(student.userId)}`;
   };
 
   if (loading) {
@@ -492,7 +540,7 @@ export default function TeacherClassesPage() {
                               <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Student</th>
                               <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Code</th>
                               <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Attendance</th>
-                              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Grade</th>
+                              <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Avg. score</th>
                               <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Actions</th>
                             </tr>
                           </thead>
@@ -511,22 +559,13 @@ export default function TeacherClassesPage() {
                                   </div>
                                 </td>
                                 <td className="px-4 py-3 text-gray-600">{student.studentCode}</td>
-                                <td className="px-4 py-3">
-                                  <span className={`text-sm font-medium ${
-                                    (student.attendanceRate || 0) >= 90 ? "text-green-600" : 
-                                    (student.attendanceRate || 0) >= 80 ? "text-yellow-600" : "text-red-600"
-                                  }`}>
-                                    {student.attendanceRate || 0}%
-                                  </span>
-                                </td>
-                                <td className="px-4 py-3">
-                                  <span className={`px-2 py-1 rounded-full text-xs font-medium ${getGradeColor(student.currentGrade || "N/A")}`}>
-                                    {student.currentGrade || "N/A"}
-                                  </span>
-                                </td>
+                                <td className="px-4 py-3">{renderAttendance(student.id)}</td>
+                                <td className="px-4 py-3">{renderAverage(student.id)}</td>
                                 <td className="px-4 py-3 text-right">
                                   <button onClick={() => handleViewStudent(student)} className="text-blue-600 hover:text-blue-700 text-sm mr-2">View</button>
-                                  <button onClick={() => handleMessageStudent(student)} className="text-purple-600 hover:text-purple-700 text-sm">Message</button>
+                                  {student.userId && (
+                                    <button onClick={() => handleMessageStudent(student)} className="text-purple-600 hover:text-purple-700 text-sm">Message</button>
+                                  )}
                                 </td>
                               </tr>
                             ))}
@@ -691,26 +730,21 @@ export default function TeacherClassesPage() {
                   <span>{viewingStudent.email || 'N/A'}</span>
                 </div>
                 <div className="flex justify-between p-3">
-                  <span className="text-gray-500">Attendance Rate</span>
-                  <span className={`font-medium ${
-                    (viewingStudent.attendanceRate || 0) >= 90 ? "text-green-600" : 
-                    (viewingStudent.attendanceRate || 0) >= 80 ? "text-yellow-600" : "text-red-600"
-                  }`}>
-                    {viewingStudent.attendanceRate || 0}%
-                  </span>
+                  <span className="text-gray-500">Attendance (this class)</span>
+                  {renderAttendance(viewingStudent.id)}
                 </div>
                 <div className="flex justify-between p-3">
-                  <span className="text-gray-500">Current Grade</span>
-                  <span className={`px-2 py-1 rounded-full text-xs font-medium ${getGradeColor(viewingStudent.currentGrade || "N/A")}`}>
-                    {viewingStudent.currentGrade || "N/A"}
-                  </span>
+                  <span className="text-gray-500">Average score (this class)</span>
+                  {renderAverage(viewingStudent.id)}
                 </div>
               </div>
             </div>
 
             <div className="flex justify-end gap-3 mt-6">
               <button onClick={() => setViewingStudent(null)} className="px-4 py-2 border rounded-lg hover:bg-gray-50">Close</button>
-              <button onClick={() => { setViewingStudent(null); handleMessageStudent(viewingStudent); }} className="px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700">💬 Message</button>
+              {viewingStudent.userId && (
+                <button onClick={() => { setViewingStudent(null); handleMessageStudent(viewingStudent); }} className="px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700">💬 Message</button>
+              )}
               <Link href={`/dashboard/academy/students/${viewingStudent.id}`} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">View Full Profile</Link>
             </div>
           </div>

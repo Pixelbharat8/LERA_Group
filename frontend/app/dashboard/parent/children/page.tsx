@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { apiFetch } from "../../../../lib/api";
 import { exportToCsv, datedFilename } from "../../../../lib/export-csv";
 import { loadMyChildren } from "../../../../lib/parent-context";
@@ -19,7 +20,6 @@ interface Child {
   className: string;
   grade?: string;
   attendanceRate: number;
-  recentGrade: string;
   email?: string;
   phone?: string;
   dateOfBirth?: string;
@@ -41,6 +41,9 @@ interface ChildAttendance {
 }
 
 export default function ParentChildrenPage() {
+  // Links from the profile page carry ?studentId= so a parent of several children lands on the
+  // child they clicked, not always the first one.
+  const studentIdParam = useSearchParams()?.get("studentId") || "";
   const [children, setChildren] = useState<Child[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedChild, setSelectedChild] = useState<Child | null>(null);
@@ -63,14 +66,16 @@ export default function ParentChildrenPage() {
             fullname: s.fullname || "Unknown",
             studentCode: s.studentCode || "",
             className: s.className || "Not Assigned",
-            grade: "N/A",
+            // The level recorded on the student record; left empty (and not rendered) when
+            // none is recorded, rather than the literal "N/A" this used to hard-code.
+            grade: s.grade || undefined,
             attendanceRate: await computeAttendanceRate(s.id),
-            recentGrade: "N/A",
           }))
         );
         setChildren(mappedChildren);
-        setSelectedChild(mappedChildren[0]);
-        fetchChildDetails(mappedChildren[0].id);
+        const initial = mappedChildren.find((c) => c.id === studentIdParam) || mappedChildren[0];
+        setSelectedChild(initial);
+        fetchChildDetails(initial.id);
       } else {
         setChildren([]);
       }
@@ -89,13 +94,16 @@ export default function ParentChildrenPage() {
       const gradesArray = Array.isArray(gradesData) ? gradesData : [];
       
       if (gradesArray.length > 0) {
-        setChildGrades(gradesArray.map((g: any) => ({
+        const mapped: ChildGrade[] = gradesArray.map((g: any) => ({
           subject: g.subject || g.courseName || "General",
           score: Number(g.score) || 0,
           maxScore: Number(g.maxScore) || 100,
-          date: g.date || g.gradedDate || new Date().toISOString(),
+          date: g.gradedDate || g.date || "",
           type: g.type || g.assessmentType || "Quiz"
-        })));
+        }));
+        // Newest first, so "Latest Grade" and the "Recent Grades" preview really are the latest.
+        mapped.sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
+        setChildGrades(mapped);
       } else {
         setChildGrades([]);
       }
@@ -217,9 +225,11 @@ export default function ParentChildrenPage() {
                         <span className="px-3 py-1 bg-blue-100 text-blue-700 rounded-full text-sm">
                           {selectedChild.className}
                         </span>
-                        <span className="px-3 py-1 bg-purple-100 text-purple-700 rounded-full text-sm">
-                          {selectedChild.grade || "Level 1"}
-                        </span>
+                        {selectedChild.grade && (
+                          <span className="px-3 py-1 bg-purple-100 text-purple-700 rounded-full text-sm">
+                            {selectedChild.grade}
+                          </span>
+                        )}
                       </div>
                     </div>
                     <div className="text-right">
@@ -258,7 +268,7 @@ export default function ParentChildrenPage() {
                         {/* Quick Stats */}
                         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                           <div className="bg-blue-50 rounded-xl p-4 text-center">
-                            <div className="text-2xl font-bold text-blue-600">{selectedChild.recentGrade || "—"}</div>
+                            <div className="text-2xl font-bold text-blue-600">{childGrades.length > 0 ? `${childGrades[0].score}/${childGrades[0].maxScore}` : "—"}</div>
                             <div className="text-sm text-gray-600">Latest Grade</div>
                           </div>
                           <div className="bg-green-50 rounded-xl p-4 text-center">
@@ -283,7 +293,7 @@ export default function ParentChildrenPage() {
                               <div key={i} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
                                 <div>
                                   <div className="font-medium">{grade.subject}</div>
-                                  <div className="text-xs text-gray-500">{grade.type} • {grade.date}</div>
+                                  <div className="text-xs text-gray-500">{grade.type}{grade.date ? ` • ${new Date(grade.date).toLocaleDateString()}` : ""}</div>
                                 </div>
                                 <span className={`px-3 py-1 rounded-full text-sm font-medium ${getGradeColor(grade.score)}`}>
                                   {grade.score}/{grade.maxScore}
@@ -337,7 +347,7 @@ export default function ParentChildrenPage() {
                                 <tr key={i} className="hover:bg-gray-50">
                                   <td className="px-4 py-3 font-medium text-gray-900">{grade.subject}</td>
                                   <td className="px-4 py-3 text-gray-600">{grade.type}</td>
-                                  <td className="px-4 py-3 text-gray-600">{grade.date}</td>
+                                  <td className="px-4 py-3 text-gray-600">{grade.date ? new Date(grade.date).toLocaleDateString() : "—"}</td>
                                   <td className="px-4 py-3 text-right">
                                     <span className={`px-3 py-1 rounded-full text-sm font-medium ${getGradeColor(grade.score)}`}>
                                       {grade.score}/{grade.maxScore}

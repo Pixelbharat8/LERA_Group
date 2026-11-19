@@ -3,26 +3,30 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { apiFetch } from "../../../../lib/api";
-import { loadMyChildren, resolveMyParentProfile, resolveMyParentUserId } from "../../../../lib/parent-context";
+import { loadMyChildren, resolveMyParentProfile } from "../../../../lib/parent-context";
 
+/**
+ * A parent's details live in two places, and this page shows and saves each where it belongs:
+ *  - name, email, phone → the identity USER record (GET/PUT /api/users/me/settings, self-service);
+ *  - occupation, company, preferred contact → the ParentProfile row (GET/PUT /api/parents/me).
+ * Only fields that exist on those records are shown. The page used to read name/email/phone off
+ * the ParentProfile (which has none, so all three were blank) and to save with
+ * PUT /api/users/{parent_profiles.id} — the wrong id on an endpoint parents may not call.
+ */
 interface ProfileData {
-  id: string;
   fullname: string;
-  firstName?: string;
-  lastName?: string;
   email: string;
-  phone?: string;
-  dateOfBirth?: string;
-  gender?: string;
-  address?: string;
-  city?: string;
-  country?: string;
-  occupation?: string;
-  workplace?: string;
-  relationship?: string;
-  profileImage?: string;
+  phone: string;
+  occupation: string;
+  company: string;
+  preferredContactMethod: string;
   children?: ChildInfo[];
 }
+
+type EditableFields = Pick<
+  ProfileData,
+  "fullname" | "phone" | "occupation" | "company" | "preferredContactMethod"
+>;
 
 interface ChildInfo {
   id: string;
@@ -31,11 +35,35 @@ interface ChildInfo {
   className?: string;
 }
 
+const CONTACT_METHODS: { value: string; label: string }[] = [
+  { value: "email", label: "Email" },
+  { value: "phone", label: "Phone call" },
+  { value: "sms", label: "SMS" },
+  { value: "whatsapp", label: "WhatsApp" },
+];
+
+const editableOf = (p: ProfileData): EditableFields => ({
+  fullname: p.fullname,
+  phone: p.phone,
+  occupation: p.occupation,
+  company: p.company,
+  preferredContactMethod: p.preferredContactMethod,
+});
+
+const EMPTY_FORM: EditableFields = {
+  fullname: "",
+  phone: "",
+  occupation: "",
+  company: "",
+  preferredContactMethod: "",
+};
+
 export default function ParentProfilePage() {
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [formData, setFormData] = useState<Partial<ProfileData>>({});
+  const [formData, setFormData] = useState<EditableFields>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
@@ -46,13 +74,13 @@ export default function ParentProfilePage() {
   const fetchProfile = async () => {
     try {
       setLoading(true);
-      const userId = await resolveMyParentUserId();
-      const userDataFetch = userId
-        ? await apiFetch(`/api/users/${userId}`).catch(() => null)
-        : null;
+      setLoadError(false);
+      // The caller's own user record: { success, data: user }.
+      const meResp = await apiFetch("/api/users/me/settings", {}, { silent: true }).catch(() => null);
+      const me = meResp && meResp.data ? meResp.data : null;
       const parentData = await resolveMyParentProfile();
 
-      const childRows = await loadMyChildren();
+      const childRows = await loadMyChildren().catch(() => []);
       const children: ChildInfo[] = childRows.map((s) => ({
         id: s.id,
         fullname: s.fullname || "Student",
@@ -60,64 +88,116 @@ export default function ParentProfilePage() {
         className: s.className,
       }));
 
-      const data = parentData || userDataFetch;
-      
-      if (data) {
-
-        setProfile({
-          id: data.id,
-          fullname: data.fullname || data.fullName || `${data.firstName || ''} ${data.lastName || ''}`.trim(),
-          firstName: data.firstName,
-          lastName: data.lastName,
-          email: data.email,
-          phone: data.phone,
-          dateOfBirth: data.dateOfBirth || data.date_of_birth,
-          gender: data.gender,
-          address: data.address,
-          city: data.city,
-          country: data.country || "Vietnam",
-          occupation: data.occupation,
-          workplace: data.workplace,
-          relationship: data.relationship || "Parent",
-          profileImage: data.profileImage || data.avatar,
-          children: children.length > 0 ? children : undefined
-        });
-        setFormData(data);
-      } else {
+      if (!me) {
+        // Without the user record there is no name/email/phone to show or edit safely.
         setProfile(null);
+        setLoadError(true);
+        return;
       }
+
+      const loaded: ProfileData = {
+        fullname: me.fullname || "",
+        email: me.email || "",
+        phone: me.phone || "",
+        occupation: parentData?.occupation || "",
+        company: parentData?.company || "",
+        preferredContactMethod: parentData?.preferredContactMethod || "",
+        children: children.length > 0 ? children : undefined,
+      };
+      setProfile(loaded);
+      setFormData(editableOf(loaded));
     } catch (err) {
       console.error(err);
+      setProfile(null);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
   };
 
   const handleSave = async () => {
-    if (!profile?.id) return;
-    
+    if (!profile) return;
+    const fullname = formData.fullname.trim();
+    if (!fullname) {
+      setMessage({ type: "error", text: "Please enter your name." });
+      return;
+    }
+
     setSaving(true);
     setMessage(null);
-    
-    try {
-      await apiFetch(`/api/users/${profile.id}`, {
-        method: "PUT",
-        body: JSON.stringify(formData)
+
+    const userChanged = fullname !== profile.fullname || formData.phone.trim() !== profile.phone;
+    const profileChanged =
+      formData.occupation.trim() !== profile.occupation ||
+      formData.company.trim() !== profile.company ||
+      formData.preferredContactMethod !== profile.preferredContactMethod;
+
+    // The two records are saved separately, so each one's outcome is tracked separately: what
+    // the server confirmed is applied to the page, what failed is reported and stays in the form.
+    let next: ProfileData = profile;
+    const failed: string[] = [];
+
+    if (userChanged) {
+      try {
+        const resp = await apiFetch("/api/users/me/settings", {
+          method: "PUT",
+          body: JSON.stringify({ fullname, phone: formData.phone.trim() }),
+        });
+        if (resp && resp.success === false) throw new Error(resp.message || "Update rejected");
+        const saved = resp && resp.data ? resp.data : null;
+        next = {
+          ...next,
+          fullname: saved?.fullname ?? fullname,
+          phone: saved?.phone ?? formData.phone.trim(),
+        };
+      } catch (err) {
+        console.error(err);
+        failed.push("name and phone");
+      }
+    }
+
+    if (profileChanged) {
+      try {
+        const saved = await apiFetch("/api/parents/me", {
+          method: "PUT",
+          body: JSON.stringify({
+            occupation: formData.occupation.trim(),
+            company: formData.company.trim(),
+            preferredContactMethod: formData.preferredContactMethod,
+          }),
+        });
+        next = {
+          ...next,
+          occupation: saved?.occupation || "",
+          company: saved?.company || "",
+          preferredContactMethod: saved?.preferredContactMethod || "",
+        };
+      } catch (err) {
+        console.error(err);
+        failed.push("work and contact details");
+      }
+    }
+
+    setProfile(next);
+    setSaving(false);
+
+    if (failed.length > 0) {
+      // Keep the form open with what the parent typed so nothing is lost.
+      setMessage({
+        type: "error",
+        text: `Could not save your ${failed.join(" or ")}. Please try again.`,
       });
-      
-      setProfile({ ...profile, ...formData });
-      setEditing(false);
+      return;
+    }
+    setFormData(editableOf(next));
+    setEditing(false);
+    if (userChanged || profileChanged) {
       setMessage({ type: "success", text: "Profile updated successfully!" });
-    } catch (err) {
-      console.error(err);
-      setMessage({ type: "error", text: "Failed to update profile. Please try again." });
-    } finally {
-      setSaving(false);
     }
   };
 
   const handleCancel = () => {
-    setFormData(profile || {});
+    setFormData(profile ? editableOf(profile) : EMPTY_FORM);
     setEditing(false);
     setMessage(null);
   };
@@ -129,6 +209,12 @@ export default function ParentProfilePage() {
       </div>
     );
   }
+
+  const inputClass =
+    "w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500";
+  const contactLabel = (value: string) =>
+    CONTACT_METHODS.find((m) => m.value === value.toLowerCase())?.label || value;
+  const workLine = [profile?.occupation, profile?.company].filter(Boolean).join(" • ");
 
   return (
     <div className="space-y-6">
@@ -143,7 +229,7 @@ export default function ParentProfilePage() {
             <h1 className="text-3xl font-bold text-gray-900">👤 My Profile</h1>
             <p className="text-gray-500 mt-1">View and manage your personal information</p>
           </div>
-          {!editing && (
+          {!editing && profile && (
             <button
               onClick={() => setEditing(true)}
               className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
@@ -160,222 +246,133 @@ export default function ParentProfilePage() {
         </div>
       )}
 
-      {/* Profile Header Card */}
-      <div className="bg-gradient-to-r from-purple-500 to-indigo-600 rounded-xl shadow-lg p-8 text-white">
-        <div className="flex items-center gap-6">
-          <div className="w-24 h-24 bg-white rounded-full flex items-center justify-center text-4xl text-purple-600 font-bold">
-            {profile?.fullname?.charAt(0) || "P"}
-          </div>
-          <div>
-            <h2 className="text-2xl font-bold">{profile?.fullname}</h2>
-            <p className="opacity-90">{profile?.relationship} • {profile?.occupation}</p>
-            <p className="opacity-75 text-sm">{profile?.workplace}</p>
-            <div className="mt-2 flex gap-2">
-              <span className="px-3 py-1 bg-white/20 rounded-full text-xs font-semibold">
-                👶 {profile?.children?.length || 0} Children
-              </span>
-            </div>
-          </div>
+      {loadError && (
+        <div className="p-4 rounded-lg bg-red-50 text-red-800 border border-red-200">
+          We could not load your profile.{" "}
+          <button onClick={fetchProfile} className="underline font-medium">Try again</button>
         </div>
-      </div>
+      )}
 
-      {/* Profile Details */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Personal Information */}
-        <div className="bg-white rounded-lg shadow p-6">
-          <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
-            <span>📋</span> Personal Information
-          </h3>
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm text-gray-500 mb-1">First Name</label>
-                {editing ? (
-                  <input
-                    type="text"
-                    value={formData.firstName || ""}
-                    onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
-                    className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  />
-                ) : (
-                  <p className="font-medium">{profile?.firstName || "—"}</p>
-                )}
+      {profile && (
+        <>
+          {/* Profile Header Card */}
+          <div className="bg-gradient-to-r from-purple-500 to-indigo-600 rounded-xl shadow-lg p-8 text-white">
+            <div className="flex items-center gap-6">
+              <div className="w-24 h-24 bg-white rounded-full flex items-center justify-center text-4xl text-purple-600 font-bold">
+                {profile.fullname.charAt(0) || "P"}
               </div>
               <div>
-                <label className="block text-sm text-gray-500 mb-1">Last Name</label>
-                {editing ? (
-                  <input
-                    type="text"
-                    value={formData.lastName || ""}
-                    onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
-                    className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  />
-                ) : (
-                  <p className="font-medium">{profile?.lastName || "—"}</p>
-                )}
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-sm text-gray-500 mb-1">Email</label>
-              <p className="font-medium">{profile?.email || "—"}</p>
-              <p className="text-xs text-gray-400">Email cannot be changed</p>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm text-gray-500 mb-1">Phone</label>
-                {editing ? (
-                  <input
-                    type="tel"
-                    value={formData.phone || ""}
-                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                    className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  />
-                ) : (
-                  <p className="font-medium">{profile?.phone || "—"}</p>
-                )}
-              </div>
-              <div>
-                <label className="block text-sm text-gray-500 mb-1">Date of Birth</label>
-                {editing ? (
-                  <input
-                    type="date"
-                    value={formData.dateOfBirth?.split("T")[0] || ""}
-                    onChange={(e) => setFormData({ ...formData, dateOfBirth: e.target.value })}
-                    className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  />
-                ) : (
-                  <p className="font-medium">
-                    {profile?.dateOfBirth ? new Date(profile.dateOfBirth).toLocaleDateString() : "—"}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm text-gray-500 mb-1">Gender</label>
-                {editing ? (
-                  <select
-                    value={formData.gender || ""}
-                    onChange={(e) => setFormData({ ...formData, gender: e.target.value })}
-                    className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  >
-                    <option value="">Select...</option>
-                    <option value="Male">Male</option>
-                    <option value="Female">Female</option>
-                    <option value="Other">Other</option>
-                  </select>
-                ) : (
-                  <p className="font-medium">{profile?.gender || "—"}</p>
-                )}
-              </div>
-              <div>
-                <label className="block text-sm text-gray-500 mb-1">Relationship</label>
-                {editing ? (
-                  <select
-                    value={formData.relationship || ""}
-                    onChange={(e) => setFormData({ ...formData, relationship: e.target.value })}
-                    className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  >
-                    <option value="">Select...</option>
-                    <option value="Father">Father</option>
-                    <option value="Mother">Mother</option>
-                    <option value="Guardian">Guardian</option>
-                    <option value="Grandparent">Grandparent</option>
-                    <option value="Other">Other</option>
-                  </select>
-                ) : (
-                  <p className="font-medium">{profile?.relationship || "—"}</p>
-                )}
+                <h2 className="text-2xl font-bold">{profile.fullname || "—"}</h2>
+                {workLine && <p className="opacity-90">{workLine}</p>}
+                <div className="mt-2 flex gap-2">
+                  <span className="px-3 py-1 bg-white/20 rounded-full text-xs font-semibold">
+                    👶 {profile.children?.length || 0} Children
+                  </span>
+                </div>
               </div>
             </div>
           </div>
-        </div>
 
-        {/* Work & Address */}
-        <div className="bg-white rounded-lg shadow p-6">
-          <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
-            <span>💼</span> Work Information
-          </h3>
-          <div className="space-y-4 mb-6">
-            <div>
-              <label className="block text-sm text-gray-500 mb-1">Occupation</label>
-              {editing ? (
-                <input
-                  type="text"
-                  value={formData.occupation || ""}
-                  onChange={(e) => setFormData({ ...formData, occupation: e.target.value })}
-                  className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                />
-              ) : (
-                <p className="font-medium">{profile?.occupation || "—"}</p>
-              )}
-            </div>
-            <div>
-              <label className="block text-sm text-gray-500 mb-1">Workplace</label>
-              {editing ? (
-                <input
-                  type="text"
-                  value={formData.workplace || ""}
-                  onChange={(e) => setFormData({ ...formData, workplace: e.target.value })}
-                  className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                />
-              ) : (
-                <p className="font-medium">{profile?.workplace || "—"}</p>
-              )}
-            </div>
-          </div>
+          {/* Profile Details */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Personal Information */}
+            <div className="bg-white rounded-lg shadow p-6">
+              <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
+                <span>📋</span> Personal Information
+              </h3>
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-sm text-gray-500 mb-1">Full Name</label>
+                  {editing ? (
+                    <input
+                      type="text"
+                      value={formData.fullname}
+                      onChange={(e) => setFormData({ ...formData, fullname: e.target.value })}
+                      className={inputClass}
+                    />
+                  ) : (
+                    <p className="font-medium">{profile.fullname || "—"}</p>
+                  )}
+                </div>
 
-          <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
-            <span>📍</span> Address
-          </h3>
-          <div className="space-y-4">
-            <div>
-              <label className="block text-sm text-gray-500 mb-1">Street Address</label>
-              {editing ? (
-                <input
-                  type="text"
-                  value={formData.address || ""}
-                  onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                  className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                />
-              ) : (
-                <p className="font-medium">{profile?.address || "—"}</p>
-              )}
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm text-gray-500 mb-1">City</label>
-                {editing ? (
-                  <input
-                    type="text"
-                    value={formData.city || ""}
-                    onChange={(e) => setFormData({ ...formData, city: e.target.value })}
-                    className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  />
-                ) : (
-                  <p className="font-medium">{profile?.city || "—"}</p>
-                )}
-              </div>
-              <div>
-                <label className="block text-sm text-gray-500 mb-1">Country</label>
-                {editing ? (
-                  <input
-                    type="text"
-                    value={formData.country || ""}
-                    onChange={(e) => setFormData({ ...formData, country: e.target.value })}
-                    className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  />
-                ) : (
-                  <p className="font-medium">{profile?.country || "—"}</p>
-                )}
+                <div>
+                  <label className="block text-sm text-gray-500 mb-1">Email</label>
+                  <p className="font-medium">{profile.email || "—"}</p>
+                  <p className="text-xs text-gray-400">Email cannot be changed here — please ask the centre office.</p>
+                </div>
+
+                <div>
+                  <label className="block text-sm text-gray-500 mb-1">Phone</label>
+                  {editing ? (
+                    <input
+                      type="tel"
+                      value={formData.phone}
+                      onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                      className={inputClass}
+                    />
+                  ) : (
+                    <p className="font-medium">{profile.phone || "—"}</p>
+                  )}
+                </div>
               </div>
             </div>
+
+            {/* Work & contact preference */}
+            <div className="bg-white rounded-lg shadow p-6">
+              <h3 className="text-lg font-bold mb-4 flex items-center gap-2">
+                <span>💼</span> Work &amp; Contact Preference
+              </h3>
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-sm text-gray-500 mb-1">Occupation</label>
+                  {editing ? (
+                    <input
+                      type="text"
+                      value={formData.occupation}
+                      onChange={(e) => setFormData({ ...formData, occupation: e.target.value })}
+                      className={inputClass}
+                    />
+                  ) : (
+                    <p className="font-medium">{profile.occupation || "—"}</p>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-sm text-gray-500 mb-1">Company</label>
+                  {editing ? (
+                    <input
+                      type="text"
+                      value={formData.company}
+                      onChange={(e) => setFormData({ ...formData, company: e.target.value })}
+                      className={inputClass}
+                    />
+                  ) : (
+                    <p className="font-medium">{profile.company || "—"}</p>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-sm text-gray-500 mb-1">Preferred way to be contacted</label>
+                  {editing ? (
+                    <select
+                      value={formData.preferredContactMethod.toLowerCase()}
+                      onChange={(e) => setFormData({ ...formData, preferredContactMethod: e.target.value })}
+                      className={inputClass}
+                    >
+                      <option value="">No preference</option>
+                      {CONTACT_METHODS.map((m) => (
+                        <option key={m.value} value={m.value}>{m.label}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <p className="font-medium">
+                      {profile.preferredContactMethod ? contactLabel(profile.preferredContactMethod) : "—"}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
+        </>
+      )}
 
       {/* Children Information */}
       {profile?.children && profile.children.length > 0 && (

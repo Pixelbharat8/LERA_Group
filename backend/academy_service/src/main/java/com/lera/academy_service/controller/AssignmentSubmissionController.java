@@ -41,13 +41,19 @@ public class AssignmentSubmissionController {
         return ResponseEntity.ok(assignmentSubmissionRepository.findByAssignmentId(assignmentId));
     }
     
+    // A student reads their OWN submissions and a parent their linked child's — that is where the
+    // submitted/graded state, score and feedback live. Overrides the class-level STAFF gate;
+    // assertCanViewStudent does the real check (own record via JWT user id, a student_parents
+    // link, or staff of the student's centre), so nobody can read another student's work.
     @GetMapping("/student/{studentId}")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<AssignmentSubmission>> getSubmissionsByStudent(@PathVariable UUID studentId) {
         authz.assertCanViewStudent(studentId);
         return ResponseEntity.ok(assignmentSubmissionRepository.findByStudentId(studentId));
     }
     
     @GetMapping("/assignment/{assignmentId}/student/{studentId}")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<AssignmentSubmission>> getSubmissionsByAssignmentAndStudent(
             @PathVariable Long assignmentId, @PathVariable UUID studentId) {
         authz.assertCanViewStudent(studentId);

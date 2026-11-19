@@ -69,6 +69,49 @@ public class StudentController {
                 .orElse(ResponseEntity.notFound().build());
     }
     
+    private static final java.util.regex.Pattern PHONE_CHARS =
+            java.util.regex.Pattern.compile("^[0-9+()\\-.\\s]*$");
+
+    /**
+     * A student saves their OWN profile. There is no id in the path or body: the record is the
+     * one whose {@code user_id} is the JWT user, so this cannot be pointed at anyone else. Only
+     * phone, photo and emergency contact are accepted (see {@link StudentService.SelfProfileUpdate});
+     * name, date of birth, centre, parent link and status remain staff-managed via PUT /{id}.
+     */
+    @PutMapping({"/self", "/me"})
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Student> updateStudentSelf(@RequestBody StudentService.SelfProfileUpdate body) {
+        UUID uid = CurrentUser.id()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        if (body == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Nothing to update");
+        }
+        requirePhone(body.phone(), "Phone");
+        requirePhone(body.emergencyContactPhone(), "Emergency contact phone");
+        if (body.emergencyContactName() != null && body.emergencyContactName().trim().length() > 255) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Emergency contact name is too long");
+        }
+        if (body.avatarUrl() != null && !body.avatarUrl().isBlank()) {
+            String url = body.avatarUrl().trim();
+            // "//host/x" is protocol-relative, i.e. another site — only our own paths or https links.
+            boolean okScheme = (url.startsWith("/") && !url.startsWith("//")) || url.startsWith("https://");
+            if (!okScheme || url.length() > 2048) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Photo link is not valid");
+            }
+        }
+        return studentService.updateSelf(uid, body)
+                .map(ResponseEntity::ok)
+                .orElse(ResponseEntity.notFound().build());
+    }
+
+    private static void requirePhone(String value, String label) {
+        if (value == null) return;
+        String v = value.trim();
+        if (v.length() > 50 || !PHONE_CHARS.matcher(v).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, label + " is not a valid phone number");
+        }
+    }
+
     @GetMapping("/{id}")
     public ResponseEntity<Student> getStudentById(@PathVariable UUID id) {
         authz.assertCanViewStudent(id);

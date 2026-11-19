@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { apiFetch } from "../../../../lib/api";
 import {
   ensureClassSession,
+  findClassSession,
   loadScopedClasses,
   loadSessionAttendanceMarks,
   resolveMyTeacherId,
@@ -41,7 +42,7 @@ export default function TAAttendancePage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
-  const [attendanceDate, setAttendanceDate] = useState(new Date().toISOString().split("T")[0]);
+  const [attendanceDate, setAttendanceDate] = useState(new Date().toLocaleDateString("en-CA"));
   const [markComplete, setMarkComplete] = useState(false);
   const [teacherEntityId, setTeacherEntityId] = useState("");
 
@@ -102,13 +103,18 @@ export default function TAAttendancePage() {
         }))
       );
 
-      const session = await ensureClassSession(classId, date, teacherEntityId || undefined);
-      const marks = await loadSessionAttendanceMarks(
-        session.id,
-        valid.map((s) => s.id)
-      );
+      // Look the session up only — opening the page must not create one. It is created on Save.
+      const session = await findClassSession(classId, date);
+      const marks: Record<string, string> = session
+        ? await loadSessionAttendanceMarks(
+            session.id,
+            valid.map((s) => s.id)
+          )
+        : {};
       // Notes already saved for this session, so they show again and are not wiped on re-save.
-      const savedRows = await apiFetch(`/api/session-attendance/session/${session.id}`, {}, { silent: true }).catch(() => []);
+      const savedRows = session
+        ? await apiFetch(`/api/session-attendance/session/${session.id}`, {}, { silent: true }).catch(() => [])
+        : [];
       const savedNotes: Record<string, string> = {};
       if (Array.isArray(savedRows)) {
         savedRows.forEach((row: { studentId?: string; notes?: string | null }) => {
@@ -124,7 +130,7 @@ export default function TAAttendancePage() {
         };
       });
       setAttendanceRecords(records);
-      setMarkComplete(session.status === "COMPLETED");
+      setMarkComplete(session?.status === "COMPLETED");
     } catch (err) {
       setError("Error loading students");
       console.error(err);
@@ -187,7 +193,7 @@ export default function TAAttendancePage() {
       );
       setTimeout(() => setSuccess(""), 3000);
     } catch (err) {
-      setError("Error saving attendance");
+      setError(err instanceof Error && err.message ? err.message : "Error saving attendance");
       console.error(err);
     } finally {
       setSaving(false);
@@ -274,7 +280,7 @@ export default function TAAttendancePage() {
               type="date"
               value={attendanceDate}
               onChange={(e) => setAttendanceDate(e.target.value)}
-              max={new Date().toISOString().split("T")[0]}
+              max={new Date().toLocaleDateString("en-CA")}
               className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
             />
           </div>

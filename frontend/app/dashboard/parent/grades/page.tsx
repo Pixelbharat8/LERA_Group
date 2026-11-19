@@ -2,8 +2,8 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { apiFetch } from "../../../../lib/api";
 import { loadMyChildren } from "../../../../lib/parent-context";
+import { loadGradeRows, type GradeRow } from "../../../../lib/student-context";
 
 interface Child {
   id: string;
@@ -11,27 +11,19 @@ interface Child {
   studentCode: string;
 }
 
-interface Grade {
-  id: string;
-  subject: string;
-  examName: string;
-  examType: "QUIZ" | "TEST" | "MIDTERM" | "FINAL" | "ASSIGNMENT";
-  score: number;
-  maxScore: number;
-  percentage: number;
-  grade: string;
-  feedback?: string;
-  examDate: string;
-  className: string;
-  teacherName: string;
-}
+type Grade = GradeRow;
+
+/** "UNIT_TEST" → "UNIT TEST" for display. */
+const typeLabel = (t: string) => t.replace(/_/g, " ");
 
 export default function ParentGradesPage() {
   const [children, setChildren] = useState<Child[]>([]);
   const [selectedChildId, setSelectedChildId] = useState("");
   const [grades, setGrades] = useState<Grade[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<"ALL" | "QUIZ" | "TEST" | "MIDTERM" | "FINAL" | "ASSIGNMENT">("ALL");
+  const [loadError, setLoadError] = useState(false);
+  // Tabs are the exam types that actually occur in this child's results.
+  const [filter, setFilter] = useState<string>("ALL");
 
   useEffect(() => {
     fetchChildren();
@@ -66,38 +58,13 @@ export default function ParentGradesPage() {
   const fetchGrades = async (studentId: string) => {
     try {
       setLoading(true);
-      // Use correct backend endpoint
-      const data = await apiFetch(`/api/exam-results/student/${studentId}`).catch(() => []);
-      const resultsArray = Array.isArray(data) ? data : [];
-      
-      // Also fetch exams for exam details
-      const examsData = await apiFetch(`/api/exams?studentId=${studentId}`).catch(() => []);
-      const examsMap = new Map((Array.isArray(examsData) ? examsData : []).map((e: any) => [e.id, e]));
-      
-      if (resultsArray.length > 0) {
-        setGrades(resultsArray.map((g: any) => {
-          const exam = examsMap.get(g.examId) || {};
-          return {
-            id: g.id,
-            subject: exam.subject || exam.name?.split(' ')[0] || "General",
-            examName: g.examName || exam.name || "Exam",
-            examType: exam.examType || "TEST",
-            score: Number(g.score) || 0,
-            maxScore: Number(exam.maxScore) || 100,
-            percentage: Number(g.percentage) || Math.round((Number(g.score) / Number(exam.maxScore || 100)) * 100),
-            grade: g.grade || calculateGrade(Number(g.score), Number(exam.maxScore || 100)),
-            feedback: g.feedback,
-            examDate: exam.examDate || g.createdAt || new Date().toISOString(),
-            className: exam.className || "Class",
-            teacherName: g.gradedByName || "Teacher"
-          };
-        }));
-      } else {
-        setGrades([]);
-      }
+      setLoadError(false);
+      setFilter("ALL");
+      setGrades(await loadGradeRows(studentId));
     } catch (err) {
       console.error(err);
       setGrades([]);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -130,18 +97,22 @@ export default function ParentGradesPage() {
   const getExamTypeColor = (type: string) => {
     const colors: Record<string, string> = {
       QUIZ: "bg-purple-100 text-purple-800",
-      TEST: "bg-blue-100 text-blue-800",
+      UNIT_TEST: "bg-blue-100 text-blue-800",
       MIDTERM: "bg-orange-100 text-orange-800",
       FINAL: "bg-red-100 text-red-800",
-      ASSIGNMENT: "bg-green-100 text-green-800",
     };
     return colors[type] || "bg-gray-100 text-gray-800";
   };
 
+  const examTypes = Array.from(new Set(grades.map((g) => g.examType).filter(Boolean))).sort();
   const filteredGrades = filter === "ALL" ? grades : grades.filter((g) => g.examType === filter);
-  const avgPercentage = grades.length > 0
-    ? Math.round(grades.reduce((sum, g) => sum + g.percentage, 0) / grades.length)
-    : 0;
+  const letterOf = (g: Grade) =>
+    g.grade || (g.percentage !== null ? calculateGrade(g.percentage, 100) : "");
+  // Average only over results whose percentage is known.
+  const scored = grades.filter((g) => g.percentage !== null);
+  const avgPercentage = scored.length > 0
+    ? Math.round(scored.reduce((sum, g) => sum + (g.percentage ?? 0), 0) / scored.length)
+    : null;
 
   if (loading && !grades.length) {
     return (
@@ -187,22 +158,22 @@ export default function ParentGradesPage() {
         </div>
         <div className="bg-white rounded-lg shadow p-4">
           <div className="text-sm text-gray-500 mb-1">Average Score</div>
-          <div className="text-2xl font-bold text-blue-600">{avgPercentage}%</div>
+          <div className="text-2xl font-bold text-blue-600">{avgPercentage !== null ? `${avgPercentage}%` : "—"}</div>
         </div>
         <div className="bg-white rounded-lg shadow p-4">
           <div className="text-sm text-gray-500 mb-1">Average Grade</div>
-          <div className="text-2xl font-bold text-green-600">{calculateGrade(avgPercentage, 100)}</div>
+          <div className="text-2xl font-bold text-green-600">{avgPercentage !== null ? calculateGrade(avgPercentage, 100) : "—"}</div>
         </div>
         <div className="bg-white rounded-lg shadow p-4">
           <div className="text-sm text-gray-500 mb-1">Excellent (A)</div>
           <div className="text-2xl font-bold text-purple-600">
-            {grades.filter(g => g.grade.startsWith("A")).length}
+            {grades.filter(g => letterOf(g).startsWith("A")).length}
           </div>
         </div>
       </div>
 
       {/* Performance Overview */}
-      {avgPercentage >= 80 && (
+      {avgPercentage !== null && avgPercentage >= 80 && (
         <div className="bg-green-50 border-l-4 border-green-400 p-4 rounded-r-lg">
           <div className="flex items-center">
             <span className="text-2xl mr-3">🌟</span>
@@ -219,7 +190,7 @@ export default function ParentGradesPage() {
       {/* Filter Tabs */}
       <div className="bg-white rounded-lg shadow p-2">
         <div className="flex flex-wrap gap-2">
-          {(["ALL", "QUIZ", "TEST", "MIDTERM", "FINAL", "ASSIGNMENT"] as const).map((type) => (
+          {["ALL", ...examTypes].map((type) => (
             <button
               key={type}
               onClick={() => setFilter(type)}
@@ -227,7 +198,7 @@ export default function ParentGradesPage() {
                 filter === type ? "bg-blue-600 text-white" : "text-gray-700 hover:bg-gray-100"
               }`}
             >
-              {type}
+              {typeLabel(type)}
             </button>
           ))}
         </div>
@@ -235,12 +206,16 @@ export default function ParentGradesPage() {
 
       {/* Grades List */}
       <div className="space-y-4">
-        {filteredGrades.length === 0 ? (
+        {loadError ? (
+          <div className="bg-red-50 border border-red-200 text-red-700 rounded-lg p-6 text-center">
+            Grades could not be loaded. Please try again.
+          </div>
+        ) : filteredGrades.length === 0 ? (
           <div className="bg-white rounded-lg shadow p-12 text-center">
             <div className="text-6xl mb-4">📋</div>
             <h3 className="text-xl font-semibold mb-2">No Grades Found</h3>
             <p className="text-gray-500">
-              {filter === "ALL" ? "No grades recorded yet." : `No ${filter.toLowerCase()} results.`}
+              {filter === "ALL" ? "No grades recorded yet." : `No ${typeLabel(filter).toLowerCase()} results.`}
             </p>
           </div>
         ) : (
@@ -249,16 +224,17 @@ export default function ParentGradesPage() {
               <div className="flex items-start justify-between gap-4">
                 <div className="flex-1">
                   <div className="flex items-center gap-2 mb-2">
-                    <h3 className="text-lg font-semibold">{grade.examName}</h3>
-                    <span className={`px-2 py-0.5 text-xs font-medium rounded ${getExamTypeColor(grade.examType)}`}>
-                      {grade.examType}
-                    </span>
+                    <h3 className="text-lg font-semibold">{grade.examName || "—"}</h3>
+                    {grade.examType && (
+                      <span className={`px-2 py-0.5 text-xs font-medium rounded ${getExamTypeColor(grade.examType)}`}>
+                        {typeLabel(grade.examType)}
+                      </span>
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-4 text-sm text-gray-600 mb-3">
-                    <span>📚 {grade.subject}</span>
-                    <span>🏫 {grade.className}</span>
-                    <span>👩‍🏫 {grade.teacherName}</span>
-                    <span>📅 {new Date(grade.examDate).toLocaleDateString()}</span>
+                    {grade.className && <span>🏫 {grade.className}</span>}
+                    {grade.teacherName && <span>👩‍🏫 {grade.teacherName}</span>}
+                    {grade.examDate && <span>📅 {new Date(grade.examDate).toLocaleDateString()}</span>}
                   </div>
                   {grade.feedback && (
                     <div className="bg-gray-50 rounded-lg p-3 text-sm text-gray-700">
@@ -267,11 +243,15 @@ export default function ParentGradesPage() {
                   )}
                 </div>
                 <div className="text-right">
-                  <div className="text-3xl font-bold text-gray-900">{grade.score}/{grade.maxScore}</div>
-                  <div className="text-lg text-gray-500">{grade.percentage}%</div>
-                  <span className={`inline-block mt-2 px-3 py-1 text-sm font-bold rounded ${getGradeColor(grade.grade)}`}>
-                    {grade.grade}
-                  </span>
+                  <div className="text-3xl font-bold text-gray-900">
+                    {grade.score}{grade.maxScore !== null ? `/${grade.maxScore}` : ""}
+                  </div>
+                  {grade.percentage !== null && <div className="text-lg text-gray-500">{grade.percentage}%</div>}
+                  {letterOf(grade) && (
+                    <span className={`inline-block mt-2 px-3 py-1 text-sm font-bold rounded ${getGradeColor(letterOf(grade))}`}>
+                      {letterOf(grade)}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>

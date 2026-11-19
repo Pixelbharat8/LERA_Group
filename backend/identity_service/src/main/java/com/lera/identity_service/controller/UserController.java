@@ -337,6 +337,11 @@ public class UserController {
         request.setOrgLevel(null);
         request.setJobTitle(null);
         request.setEmploymentType(null);
+        // Credentials are not settings. A password change must go through /me/change-password,
+        // which checks the current password; the sign-in email is shown read-only on every
+        // profile screen. Leaving either here would let a borrowed session take the account over.
+        request.setPassword(null);
+        request.setEmail(null);
         return userService.updateUser(authUser.getUserId(), request)
                 .map(user -> {
                     response.put("success", true);

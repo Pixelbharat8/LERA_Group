@@ -45,6 +45,11 @@ public class PermissionGateFilter extends OncePerRequestFilter {
 
     /** academy_service map (conservative core). GET→.view; mutations→.create. null = unmapped (allow). */
     String requiredPermission(String method, String path) {
+        // A student saving their OWN contact details is not "creating students". The controller
+        // resolves the row from the JWT user alone, and STUDENT is seeded with *.view codes only,
+        // so without this the self-service save is denied before it is reached. The per-user
+        // students_access switch below still applies.
+        if (matches(path, "/api/students/self") || matches(path, "/api/students/me")) return null;
         String base = baseModule(path);
         if (base == null) return null; // exams, grades, library, cms, calendar … stay role-only
         return "GET".equalsIgnoreCase(method) ? base + ".view" : base + ".create";

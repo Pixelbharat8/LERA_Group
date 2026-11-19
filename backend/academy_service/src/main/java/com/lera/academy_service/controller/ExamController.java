@@ -6,6 +6,8 @@ import com.lera.academy_service.entity.Exam;
 import com.lera.academy_service.repository.ClassRepository;
 import com.lera.academy_service.repository.EnrollmentRepository;
 import com.lera.academy_service.repository.ExamRepository;
+import com.lera.academy_service.repository.ExamResultRepository;
+import com.lera.academy_service.entity.ExamResult;
 import com.lera.academy_service.security.AcademyAuthorizationService;
 import com.lera.academy_service.security.AcademyRoles;
 import com.lera.academy_service.security.CurrentUser;
@@ -20,7 +22,9 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -33,6 +37,7 @@ public class ExamController {
     private final ExamRepository examRepository;
     private final ClassRepository classRepository;
     private final EnrollmentRepository enrollmentRepository;
+    private final ExamResultRepository examResultRepository;
     private final AcademyAuthorizationService authz;
 
     @GetMapping
@@ -152,10 +157,27 @@ public class ExamController {
                 classIds.add(e.getClassId());
             }
         }
-        List<Exam> exams = new ArrayList<>();
+        Map<UUID, Exam> exams = new LinkedHashMap<>();
         for (UUID classId : classIds) {
-            exams.addAll(examRepository.findByClassId(classId));
+            for (Exam exam : examRepository.findByClassId(classId)) {
+                exams.put(exam.getId(), exam);
+            }
         }
-        return exams;
+        // Plus every exam this student already has a RESULT for. Once a class is finished (or the
+        // student left it) its enrolment is no longer ACTIVE, so those exams dropped out of this
+        // list and the grades pages could not show the type or class of a result the student
+        // holds. Only exams the student actually sat are added — not the rest of a past class.
+        Set<UUID> sat = new HashSet<>();
+        for (ExamResult r : examResultRepository.findByStudentId(studentId)) {
+            if (r.getExamId() != null && !exams.containsKey(r.getExamId())) {
+                sat.add(r.getExamId());
+            }
+        }
+        if (!sat.isEmpty()) {
+            for (Exam exam : examRepository.findAllById(sat)) {
+                exams.put(exam.getId(), exam);
+            }
+        }
+        return new ArrayList<>(exams.values());
     }
 }

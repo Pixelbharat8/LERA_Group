@@ -330,7 +330,8 @@ export default function TeacherGradesPage() {
         grade: calculateGrade(score, maxScore),
         feedback: gradeForm.feedback || null,
         status: "GRADED",
-        gradedBy: teacherId,
+        // No gradedBy: the backend records the logged-in user as the grader. This page only
+        // knows the teachers.id, which is not a user id, so the grader's name never resolved.
         gradedAt: new Date().toISOString()
       };
 
@@ -694,7 +695,7 @@ export default function TeacherGradesPage() {
                     </div>
                     <div className="mt-4 pt-3 border-t flex gap-2">
                       <Link 
-                        href={`/dashboard/teacher/grades?examId=${exam.id}`}
+                        href={`/dashboard/teacher/gradebook?${exam.classId ? `classId=${encodeURIComponent(exam.classId)}&` : ""}examId=${encodeURIComponent(exam.id)}`}
                         className="flex-1 text-center px-3 py-1.5 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700"
                       >
                         Grade Students

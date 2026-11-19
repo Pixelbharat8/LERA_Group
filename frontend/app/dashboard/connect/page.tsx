@@ -1108,6 +1108,49 @@ export default function LeraConnectPage() {
     }
   };
 
+  /**
+   * Deep link: /dashboard/connect?userId=<users.id> opens the direct conversation with that user
+   * (the existing one if there is one, otherwise a new one). Other pages' "Message" buttons link
+   * here; the param used to be ignored, so they landed on the plain conversation list.
+   */
+  const userDeepLinkHandledRef = useRef(false);
+  useEffect(() => {
+    if (typeof window === "undefined" || loading || userDeepLinkHandledRef.current) return;
+    const url = new URL(window.location.href);
+    const targetId = url.searchParams.get("userId")?.trim();
+    if (!targetId) return;
+    const selfId = getCurrentUserId().trim();
+    if (!selfId) return; // not signed in yet — nothing can be opened
+    userDeepLinkHandledRef.current = true;
+
+    // Consume the param so a refresh or a later re-render does not reopen the conversation.
+    url.searchParams.delete("userId");
+    url.searchParams.delete("userName");
+    const qs = url.searchParams.toString();
+    window.history.replaceState({}, "", `${url.pathname}${qs ? `?${qs}` : ""}`);
+
+    if (targetId === selfId) return;
+
+    const existing = conversations.find(
+      (c) =>
+        c.type !== "GROUP" &&
+        (c.otherParticipantId === targetId ||
+          (c.participantIds?.length === 2 && c.participantIds.includes(targetId)))
+    );
+    if (existing) {
+      selectConversation(existing);
+      return;
+    }
+    const target = userMap.get(targetId);
+    if (!target) {
+      // Only people in the caller's directory can be messaged; say so rather than do nothing.
+      alert("This person is not in your contact list, so a conversation could not be opened.");
+      return;
+    }
+    startNewConversation(target);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, conversations, userMap, currentUser]);
+
   // === NEW FEATURES: Reply, Forward, Block, Archive, Mute, Pin ===
 
   // Reply to a message

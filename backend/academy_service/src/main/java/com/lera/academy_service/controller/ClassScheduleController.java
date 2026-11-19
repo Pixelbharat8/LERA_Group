@@ -1,6 +1,8 @@
 package com.lera.academy_service.controller;
 
 import com.lera.academy_service.security.AcademyRoles;
+import com.lera.academy_service.security.AcademyAuthorizationService;
+import com.lera.academy_service.security.CurrentUser;
 import com.lera.academy_service.entity.ClassEntity;
 import com.lera.academy_service.entity.ClassSchedule;
 import com.lera.academy_service.repository.ClassRepository;
@@ -27,6 +29,7 @@ public class ClassScheduleController {
     private final ClassScheduleRepository classScheduleRepository;
     private final ClassRepository classRepository;
     private final ClassRosterNotificationService classRosterNotificationService;
+    private final AcademyAuthorizationService authz;
     
     @GetMapping
     public ResponseEntity<List<ClassSchedule>> getAllSchedules(Pageable pageable) {
@@ -40,8 +43,18 @@ public class ClassScheduleController {
                 .orElse(ResponseEntity.notFound().build());
     }
     
+    /**
+     * Weekly slots of one class. Staff as before; a PARENT or STUDENT may read it only for a
+     * class their own child / they themselves are enrolled in (assertCanViewClassRoster), so the
+     * parent schedule page can show times for a class that has no {@code scheduleDays} summary.
+     * The method-level rule replaces the class-level staff-only one for this endpoint alone.
+     */
     @GetMapping("/class/{classId}")
+    @PreAuthorize(AcademyRoles.STAFF + " or hasAnyRole('PARENT','STUDENT')")
     public ResponseEntity<List<ClassSchedule>> getSchedulesByClass(@PathVariable UUID classId) {
+        if (!CurrentUser.isStaff()) {
+            authz.assertCanViewClassRoster(classId);
+        }
         return ResponseEntity.ok(classScheduleRepository.findByClassId(classId));
     }
     

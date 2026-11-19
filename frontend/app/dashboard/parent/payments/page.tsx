@@ -16,10 +16,15 @@ interface Child {
 interface Payment {
   id: string;
   invoiceNumber: string;
+  /** Invoice total. */
   amount: number;
+  /** What has been received so far (settled payments). */
+  paidAmount: number;
+  /** What is still owed: total minus paid, never negative. */
+  balance: number;
   dueDate: string;
   paidDate?: string;
-  status: "PENDING" | "PAID" | "OVERDUE";
+  status: "PENDING" | "PARTIAL" | "PAID" | "OVERDUE" | "CANCELLED";
   description: string;
 }
 
@@ -88,12 +93,30 @@ export default function ParentPaymentsPage() {
       setPayments(
         invoices.map((inv: any) => {
           const payment = paymentsByInvoice.get(String(inv.id));
-          const status = String(inv.status || "PENDING").toUpperCase();
-          const isOverdue = status !== "PAID" && !!inv.dueDate && new Date(inv.dueDate) < new Date();
+          const rawStatus = String(inv.status || "PENDING").toUpperCase();
+          const total = Number(inv.totalAmount) || 0;
+          // The invoice API resolves paidAmount from settled payments and derives balance from
+          // it. Showing the full total on a part-paid invoice asked the parent to pay again
+          // what they had already paid.
+          const paidAmount = Math.min(Number(inv.paidAmount) || 0, total);
+          const balance =
+            inv.balance != null ? Math.max(Number(inv.balance) || 0, 0) : Math.max(total - paidAmount, 0);
+          const cancelled = ["CANCELLED", "CANCELED", "VOID", "REFUNDED"].includes(rawStatus);
+          const status = cancelled
+            ? "CANCELLED"
+            : rawStatus === "PAID"
+              ? "PAID"
+              : rawStatus === "PARTIAL" || rawStatus === "PARTIALLY_PAID" || (paidAmount > 0 && balance > 0)
+                ? "PARTIAL"
+                : rawStatus;
+          const isOverdue =
+            status !== "PAID" && status !== "CANCELLED" && !!inv.dueDate && new Date(inv.dueDate) < new Date(new Date().toDateString());
           return {
             id: inv.id,
             invoiceNumber: inv.invoiceNumber || `INV-${String(inv.id).substring(0, 8)}`,
-            amount: Number(inv.totalAmount ?? inv.amount) || 0,
+            amount: total,
+            paidAmount: status === "PAID" ? total : paidAmount,
+            balance: status === "PAID" || status === "CANCELLED" ? 0 : balance,
             dueDate: inv.dueDate || "",
             paidDate: payment?.paidAt || inv.paidAt,
             status: (isOverdue ? "OVERDUE" : status) as Payment["status"],
@@ -113,13 +136,18 @@ export default function ParentPaymentsPage() {
     const colors: Record<string, string> = {
       PAID: "bg-green-100 text-green-800",
       PENDING: "bg-yellow-100 text-yellow-800",
+      PARTIAL: "bg-blue-100 text-blue-800",
+      CANCELLED: "bg-gray-100 text-gray-600",
       OVERDUE: "bg-red-100 text-red-800",
     };
     return colors[status] || "bg-gray-100 text-gray-800";
   };
 
-  const totalPending = payments.filter((p) => p.status === "PENDING" || p.status === "OVERDUE").reduce((sum, p) => sum + p.amount, 0);
-  const totalPaid = payments.filter((p) => p.status === "PAID").reduce((sum, p) => sum + p.amount, 0);
+  // Outstanding = what is still owed across every open invoice (part-paid ones count only their
+  // remainder); Paid = everything actually received, including instalments on open invoices.
+  const totalPending = payments.reduce((sum, p) => sum + p.balance, 0);
+  const totalPaid = payments.filter((p) => p.status !== "CANCELLED").reduce((sum, p) => sum + p.paidAmount, 0);
+  const statusLabel = (status: Payment["status"]) => (status === "PARTIAL" ? "PART PAID" : status);
 
   return (
     <div className="space-y-6">
@@ -144,7 +172,7 @@ export default function ParentPaymentsPage() {
         <>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="bg-white rounded-lg shadow p-4">
-              <div className="text-sm text-gray-500 mb-1">Total Pending</div>
+              <div className="text-sm text-gray-500 mb-1">Still to pay</div>
               <div className="text-2xl font-bold text-yellow-600">₫{totalPending.toLocaleString()}</div>
             </div>
             <div className="bg-white rounded-lg shadow p-4">
@@ -152,7 +180,7 @@ export default function ParentPaymentsPage() {
               <div className="text-2xl font-bold text-green-600">₫{totalPaid.toLocaleString()}</div>
             </div>
             <div className="bg-white rounded-lg shadow p-4">
-              <div className="text-sm text-gray-500 mb-1">Total Payments</div>
+              <div className="text-sm text-gray-500 mb-1">Invoices</div>
               <div className="text-2xl font-bold text-gray-900">{payments.length}</div>
             </div>
           </div>
@@ -174,13 +202,21 @@ export default function ParentPaymentsPage() {
                   <tr key={payment.id} className="hover:bg-gray-50">
                     <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">{payment.invoiceNumber}</td>
                     <td className="px-6 py-4 text-sm">{payment.description}</td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">₫{payment.amount.toLocaleString()}</td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm">
+                      <div className="font-medium">₫{payment.amount.toLocaleString()}</div>
+                      {payment.status !== "PAID" && payment.status !== "CANCELLED" && payment.paidAmount > 0 && (
+                        <div className="text-xs text-gray-500">
+                          Paid ₫{payment.paidAmount.toLocaleString()} ·{" "}
+                          <span className="font-medium text-gray-700">₫{payment.balance.toLocaleString()} left</span>
+                        </div>
+                      )}
+                    </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm">{payment.dueDate ? new Date(payment.dueDate).toLocaleDateString() : "—"}</td>
                     <td className="px-6 py-4 whitespace-nowrap">
-                      <span className={`px-2 py-1 text-xs font-medium rounded ${getStatusColor(payment.status)}`}>{payment.status}</span>
+                      <span className={`px-2 py-1 text-xs font-medium rounded ${getStatusColor(payment.status)}`}>{statusLabel(payment.status)}</span>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm">
-                      {payment.status !== "PAID" && (
+                      {payment.status !== "PAID" && payment.status !== "CANCELLED" && payment.balance > 0 && (
                         <button onClick={() => setPayTarget(payment)} className="text-blue-600 hover:text-blue-700 font-medium">Pay Now</button>
                       )}
                       {payment.status === "PAID" && payment.paidDate && (
@@ -206,7 +242,7 @@ export default function ParentPaymentsPage() {
       {payTarget && (
         <PayInvoiceModal
           invoiceNumber={payTarget.invoiceNumber}
-          amount={payTarget.amount}
+          amount={payTarget.balance}
           currency="VND"
           onClose={() => setPayTarget(null)}
         />

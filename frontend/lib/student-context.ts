@@ -30,18 +30,24 @@ export type StudentRow = {
   avatar?: string;
   center?: { name?: string };
   centerName?: string;
+  // The names the Student entity really serialises (the block above is mostly legacy guesses).
+  fullnameVi?: string;
+  avatarUrl?: string;
+  schoolName?: string;
+  grade?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
 };
 
 /** Resolves {@code students.id} for the logged-in student (JWT user). */
 export async function resolveMyStudent(): Promise<StudentRow | null> {
   try {
     return (await apiFetch("/api/students/self")) as StudentRow;
-  } catch {
-    try {
-      return (await apiFetch("/api/students/me")) as StudentRow;
-    } catch {
-      return null;
-    }
+  } catch (err) {
+    // 404 = this account has no student record. Anything else (500, 502, network) is a failure
+    // and must reach the page as one — otherwise an outage reads as "no record linked".
+    if ((err as { status?: number })?.status === 404) return null;
+    throw err;
   }
 }
 
@@ -76,6 +82,8 @@ export type StudentClassView = {
   schedule: string;
   room: string;
   status: string;
+  /** The ENROLMENT's own status (ACTIVE, DROPPED, COMPLETED…); "" when the API did not send one. */
+  enrollmentStatus: string;
   scheduleDays?: string;
   scheduleTimeStart?: string;
   scheduleTimeEnd?: string;
@@ -128,6 +136,7 @@ export async function loadMyClasses(studentId: string): Promise<StudentClassView
           : "Schedule TBD",
         room: h.room || (cls?.room ? String(cls.room) : "TBD"),
         status: h.status || String(cls?.status ?? "OPEN"),
+        enrollmentStatus: h.status ? String(h.status) : "",
         scheduleDays: cls?.scheduleDays ? String(cls.scheduleDays) : "",
         scheduleTimeStart: cls?.scheduleTimeStart ? String(cls.scheduleTimeStart) : "",
         scheduleTimeEnd: cls?.scheduleTimeEnd ? String(cls.scheduleTimeEnd) : "",
@@ -135,6 +144,21 @@ export async function loadMyClasses(studentId: string): Promise<StudentClassView
     })
   );
 }
+
+/**
+ * True while the student is still attending the class. `class-history` returns every enrolment
+ * the student ever had, so dropped / completed / transferred ones must be excluded from
+ * anything described as current or upcoming. Same rule as the backend
+ * (ScheduleController, ExamController): ACTIVE or ENROLLED. A missing status counts as
+ * current — the column defaults to ACTIVE.
+ */
+export function isCurrentEnrollment(status?: string | null): boolean {
+  const s = String(status ?? "").trim().toUpperCase();
+  return s === "" || s === "ACTIVE" || s === "ENROLLED";
+}
+
+/** Placeholder a slot carries when the class has days but no time recorded. */
+export const SCHEDULE_TIME_UNSET = "TBD";
 
 const DAY_NAMES = [
   "Sunday",
@@ -187,20 +211,31 @@ export type StudentScheduleSlot = {
   room: string;
 };
 
-/** Weekly slots from class recurring schedule (reuses {@link loadMyClasses} — no extra class fetches). */
-export async function loadMyWeeklySchedule(studentId: string): Promise<StudentScheduleSlot[]> {
-  const classes = await loadMyClasses(studentId);
+/**
+ * Weekly slots from each class's recurring schedule (`classes.schedule_days` +
+ * `schedule_time_start/end`). Only current enrolments produce slots. A class with days but no
+ * recorded time yields slots whose times are {@link SCHEDULE_TIME_UNSET} — never an invented
+ * 09:00–10:30.
+ */
+export function weeklySlotsFromClasses(classes: StudentClassView[]): StudentScheduleSlot[] {
   const slots: StudentScheduleSlot[] = [];
 
   for (const cls of classes) {
-    const days = String(cls.scheduleDays || "")
-      .split(/[,;]+/)
-      .map((d) => normalizeDayName(d))
-      .filter(Boolean);
+    if (!isCurrentEnrollment(cls.enrollmentStatus)) continue;
+    const days = Array.from(
+      new Set(
+        String(cls.scheduleDays || "")
+          .split(/[,;]+/)
+          .map((d) => normalizeDayName(d))
+          .filter(Boolean)
+      )
+    );
     const startTime = cls.scheduleTimeStart
       ? String(cls.scheduleTimeStart).slice(0, 5)
-      : "09:00";
-    const endTime = cls.scheduleTimeEnd ? String(cls.scheduleTimeEnd).slice(0, 5) : "10:30";
+      : SCHEDULE_TIME_UNSET;
+    const endTime = cls.scheduleTimeEnd
+      ? String(cls.scheduleTimeEnd).slice(0, 5)
+      : SCHEDULE_TIME_UNSET;
 
     for (const day of days) {
       slots.push({
@@ -218,6 +253,167 @@ export async function loadMyWeeklySchedule(studentId: string): Promise<StudentSc
   }
 
   return slots.sort((a, b) => a.dayNumber - b.dayNumber || a.startTime.localeCompare(b.startTime));
+}
+
+/** Weekly slots for a student (reuses {@link loadMyClasses} — no extra class fetches). */
+export async function loadMyWeeklySchedule(studentId: string): Promise<StudentScheduleSlot[]> {
+  return weeklySlotsFromClasses(await loadMyClasses(studentId));
+}
+
+export type SubmissionRow = {
+  id: string;
+  assignmentId: number | string;
+  studentId?: string;
+  status?: string;
+  score?: number | null;
+  feedback?: string | null;
+  submittedAt?: string | null;
+  gradedAt?: string | null;
+  isLate?: boolean | null;
+};
+
+/**
+ * The student's own submission rows. Throws when the request fails: callers must not treat
+ * "could not load" as "nothing submitted", or handed-in work shows as still to do.
+ */
+export async function loadSubmissionsForStudent(studentId: string): Promise<SubmissionRow[]> {
+  const data = await apiFetch(`/api/assignment-submissions/student/${studentId}`);
+  if (Array.isArray(data)) return data as SubmissionRow[];
+  if (Array.isArray(data?.content)) return data.content as SubmissionRow[];
+  return [];
+}
+
+export type AssignmentWorkState = {
+  status: "SUBMITTED" | "GRADED";
+  score: number | null;
+  feedback: string;
+  submittedAt: string;
+  isLate: boolean;
+};
+
+function isGradedSubmission(r: SubmissionRow): boolean {
+  return String(r.status ?? "").toUpperCase() === "GRADED" || r.score != null;
+}
+
+/**
+ * Collapses submission rows to one state per assignment id. Where is the state of a piece of
+ * work? On the SUBMISSION — the assignment row has no status/grade/feedback (its `isGraded`
+ * only means "counts toward the grade"). A graded row wins; otherwise the latest submission.
+ * An assignment with no entry in the map has not been handed in.
+ */
+export function workStateByAssignment(rows: SubmissionRow[]): Map<string, AssignmentWorkState> {
+  const best = new Map<string, SubmissionRow>();
+  for (const r of rows) {
+    if (r.assignmentId == null) continue;
+    const key = String(r.assignmentId);
+    const cur = best.get(key);
+    if (!cur) {
+      best.set(key, r);
+      continue;
+    }
+    const rGraded = isGradedSubmission(r);
+    const curGraded = isGradedSubmission(cur);
+    if (rGraded !== curGraded) {
+      if (rGraded) best.set(key, r);
+      continue;
+    }
+    if (String(r.submittedAt ?? "") > String(cur.submittedAt ?? "")) best.set(key, r);
+  }
+  const out = new Map<string, AssignmentWorkState>();
+  best.forEach((r, key) => {
+    out.set(key, {
+      status: isGradedSubmission(r) ? "GRADED" : "SUBMITTED",
+      score: r.score ?? null,
+      feedback: r.feedback ? String(r.feedback) : "",
+      submittedAt: r.submittedAt ? String(r.submittedAt) : "",
+      isLate: r.isLate === true || String(r.status ?? "").toUpperCase() === "LATE",
+    });
+  });
+  return out;
+}
+
+export type GradeRow = {
+  id: string;
+  examName: string;
+  /** Real exam type (QUIZ, MIDTERM, FINAL, UNIT_TEST…); "" when it is not known. */
+  examType: string;
+  score: number;
+  /** null when neither the result nor the exam records a maximum — never assumed to be 100. */
+  maxScore: number | null;
+  percentage: number | null;
+  /** Stored letter grade; "" when none was stored. */
+  grade: string;
+  feedback: string;
+  /** ISO date of the exam; "" when not recorded. */
+  examDate: string;
+  /** Name of the class the exam belongs to; "" when it cannot be resolved. */
+  className: string;
+  /** Who graded it; "" when not recorded. */
+  teacherName: string;
+};
+
+function numOrNull(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Turns `/api/exam-results/student/{id}` rows into grade cards. The result row itself carries
+ * examName, examDate, maxScore and gradedByName; the exam (from `/api/exams?studentId=`) adds
+ * the type and the class. Nothing is filled in with a placeholder: an Exam has no subject, and
+ * an unknown class / type / maximum stays empty for the page to omit.
+ */
+export function buildGradeRows(
+  results: Record<string, unknown>[],
+  exams: Record<string, unknown>[],
+  classNameById: Map<string, string>
+): GradeRow[] {
+  const examById = new Map(exams.map((e) => [String(e.id), e]));
+  return results.map((g) => {
+    const exam = examById.get(String(g.examId ?? "")) ?? {};
+    const score = numOrNull(g.score) ?? 0;
+    const maxScore = numOrNull(g.maxScore) ?? numOrNull(exam.maxScore);
+    const stored = numOrNull(g.percentage);
+    const percentage =
+      stored !== null
+        ? Math.round(stored * 10) / 10
+        : maxScore !== null && maxScore > 0 && g.score != null
+          ? Math.round((score / maxScore) * 100)
+          : null;
+    return {
+      id: String(g.id),
+      examName: String(g.examName || exam.name || ""),
+      examType: String(exam.examType || "").toUpperCase(),
+      score,
+      maxScore,
+      percentage,
+      grade: g.grade ? String(g.grade) : "",
+      feedback: g.feedback ? String(g.feedback) : "",
+      examDate: String(g.examDate || exam.examDate || ""),
+      className: exam.classId ? classNameById.get(String(exam.classId)) || "" : "",
+      teacherName: g.gradedByName ? String(g.gradedByName) : "",
+    };
+  });
+}
+
+/** Loads and builds the grade cards for one student (their own, or a parent's linked child). */
+export async function loadGradeRows(studentId: string): Promise<GradeRow[]> {
+  const [results, exams, history] = await Promise.all([
+    apiFetch(`/api/exam-results/student/${studentId}`),
+    apiFetch(`/api/exams?studentId=${studentId}`).catch(() => []),
+    loadMyClassHistory(studentId),
+  ]);
+  const list = (x: unknown): Record<string, unknown>[] =>
+    Array.isArray(x)
+      ? x
+      : Array.isArray((x as { content?: unknown })?.content)
+        ? ((x as { content: Record<string, unknown>[] }).content)
+        : [];
+  const classNameById = new Map(
+    history.filter((h) => h.className).map((h) => [String(h.classId), String(h.className)])
+  );
+  return buildGradeRows(list(results), list(exams), classNameById);
 }
 
 export type SessionAttendanceRow = {

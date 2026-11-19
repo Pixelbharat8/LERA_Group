@@ -10,6 +10,7 @@ import com.lera.academy_service.repository.ExamResultRepository;
 import com.lera.academy_service.repository.StudentRepository;
 import com.lera.academy_service.security.AcademyAuthorizationService;
 import com.lera.academy_service.security.AcademyRoles;
+import com.lera.academy_service.security.CurrentUser;
 import com.lera.academy_service.service.ExamResultService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -129,7 +130,15 @@ public class ExamResultController {
     public ResponseEntity<ExamResult> createResult(@Valid @RequestBody ExamResult result) {
         // A teacher may only record results for a class they teach; managers only their centre.
         assertCanGradeExam(result.getExamId());
+        // Create never updates: a body id would be merged over an existing row, letting a teacher
+        // overwrite (and move) a result from a class they do not teach.
+        result.setId(null);
         result.setCreatedAt(LocalDateTime.now());
+        // The grader is whoever is logged in (users.id from the JWT), never an id from the body:
+        // the teacher page used to send its teachers.id here, which matches no user, so the
+        // grader's name could not be resolved and cards fell back to "Teacher".
+        result.setGradedBy(CurrentUser.id().orElse(null));
+        if (result.getGradedAt() == null) result.setGradedAt(LocalDateTime.now());
         // Validate score/percentage bounds via the service (was saved unvalidated before).
         try {
             return ResponseEntity.ok(examResultService.save(result));
@@ -148,8 +157,11 @@ public class ExamResultController {
             if (resultDetails.getGrade() != null) result.setGrade(resultDetails.getGrade());
             if (resultDetails.getPassed() != null) result.setPassed(resultDetails.getPassed());
             if (resultDetails.getFeedback() != null) result.setFeedback(resultDetails.getFeedback());
-            if (resultDetails.getGradedBy() != null) {
-                result.setGradedBy(resultDetails.getGradedBy());
+            // Re-grading: record the logged-in user (users.id) as the grader. The body's gradedBy is
+            // ignored — callers sent a teachers.id there, which resolves to no name.
+            if (resultDetails.getScore() != null || resultDetails.getGrade() != null
+                    || resultDetails.getFeedback() != null || resultDetails.getGradedBy() != null) {
+                CurrentUser.id().ifPresent(result::setGradedBy);
                 result.setGradedAt(LocalDateTime.now());
             }
             // Re-validate on edit so a PUT can't set an out-of-bounds score/percentage.
@@ -248,7 +260,10 @@ public class ExamResultController {
         // maxScore and status ARE persisted (the grade form saves them) but were never read back, so
         // scores rendered out of /100 and every graded row still showed a "PENDING" badge.
         item.put("maxScore", result.getMaxScore());
-        item.put("status", result.getStatus());
+        // Rows saved by the bulk gradebook before it set a status have a score but a null status;
+        // a recorded score means the result is graded.
+        String status = result.getStatus();
+        item.put("status", (status == null || status.isBlank()) && result.getScore() != null ? "GRADED" : status);
         item.put("percentage", result.getPercentage());
         item.put("grade", result.getGrade());
         item.put("passed", result.getPassed());

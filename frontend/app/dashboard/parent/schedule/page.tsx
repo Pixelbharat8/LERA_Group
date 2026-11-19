@@ -2,9 +2,10 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { apiFetch } from "../../../../lib/api";
 import { loadMyChildren } from "../../../../lib/parent-context";
-import { loadMyWeeklySchedule } from "../../../../lib/student-context";
+import { loadMyWeeklySchedule, isCurrentEnrollment } from "../../../../lib/student-context";
 
 interface Child {
   id: string;
@@ -28,7 +29,16 @@ interface ScheduleItem {
 
 const DAYS_OF_WEEK = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
+/** The API stores days as "MONDAY"; the grid is keyed on "Monday". Returns "" if unrecognised. */
+function normaliseDay(raw: unknown): string {
+  const v = String(raw ?? "").trim().toLowerCase();
+  if (!v) return "";
+  return DAYS_OF_WEEK.find((d) => d.toLowerCase() === v || d.toLowerCase().startsWith(v.slice(0, 3))) || "";
+}
+
 export default function ParentSchedulePage() {
+  // "View schedule" on the children page links here with ?studentId= for the child being viewed.
+  const studentIdParam = useSearchParams()?.get("studentId") || "";
   const [children, setChildren] = useState<Child[]>([]);
   const [selectedChildId, setSelectedChildId] = useState("");
   const [schedule, setSchedule] = useState<ScheduleItem[]>([]);
@@ -55,11 +65,15 @@ export default function ParentSchedulePage() {
       }));
       setChildren(mappedChildren);
       if (mappedChildren.length > 0) {
-        setSelectedChildId(mappedChildren[0].id);
+        const initial = mappedChildren.find((c) => c.id === studentIdParam) || mappedChildren[0];
+        setSelectedChildId(initial.id);
+      } else {
+        setLoading(false);
       }
     } catch (err) {
       console.error(err);
       setChildren([]);
+      setLoading(false);
     }
   };
 
@@ -87,7 +101,7 @@ export default function ParentSchedulePage() {
       }
 
       const enrollmentsData = await apiFetch(`/api/enrollments?studentId=${studentId}`).catch(() => []);
-      const enrollments = Array.isArray(enrollmentsData) ? enrollmentsData : [];
+      const enrollments = (Array.isArray(enrollmentsData) ? enrollmentsData : []).filter((e: any) => isCurrentEnrollment(e.status));
       
       // Get class IDs from enrollments
       const classIds = enrollments.map((e: any) => e.classId).filter(Boolean);
@@ -114,18 +128,25 @@ export default function ParentSchedulePage() {
       
       const childName = children.find(c => c.id === studentId)?.fullname || "Child";
       
-      if (allSchedules.length > 0) {
-        setSchedule(allSchedules.map((s: any) => {
+      // Only slots with a recognisable day can be placed on the grid; a slot is never assigned
+      // to an invented day.
+      const placeable = allSchedules
+        .filter((s: any) => s.isActive !== false)
+        .map((s: any) => ({ ...s, day: normaliseDay(s.dayOfWeek) }))
+        .filter((s: any) => s.day);
+
+      if (placeable.length > 0) {
+        setSchedule(placeable.map((s: any) => {
           const classInfo = classesMap.get(s.classId) || {};
           return {
             id: String(s.id),
-            day: String(s.dayOfWeek || "Monday"),
-            dayNumber: getDayNumber(s.dayOfWeek || "Monday"),
+            day: s.day,
+            dayNumber: getDayNumber(s.day),
             startTime: String(s.startTime || "TBD"),
             endTime: String(s.endTime || "TBD"),
             className: String(classInfo.name ?? "Class"),
             courseName: String(classInfo.courseName ?? classInfo.name ?? "Course"),
-            teacherName: String(classInfo.teacherName ?? "Teacher"),
+            teacherName: String(classInfo.teacherName ?? "—"),
             room: String(s.roomNumber || s.roomName || "TBD"),
             status: "UPCOMING" as const,
             childName,

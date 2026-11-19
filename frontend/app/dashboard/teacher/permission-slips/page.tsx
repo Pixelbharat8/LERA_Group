@@ -22,6 +22,8 @@ interface SlipResponse {
   id: string;
   slipId: string;
   studentId: string;
+  /** Resolved by the server for the staff response list. */
+  studentName?: string | null;
   parentId?: string;
   response: "YES" | "NO";
   comment?: string;
@@ -352,15 +354,20 @@ export default function TeacherPermissionSlipsPage() {
                     <ul className="text-sm divide-y border rounded">
                       {list.map((r) => (
                         <li key={r.id} className="px-3 py-2 flex items-center justify-between">
-                          <span className="font-mono text-xs text-gray-500">{(r.studentId ?? "").slice(0, 8)}…</span>
+                          <span className="flex-1 min-w-0">
+                            <span className="font-medium text-gray-900">{r.studentName || "Unknown student"}</span>
+                            {r.comment && (
+                              <span className="block text-xs text-gray-500 truncate">Note: {r.comment}</span>
+                            )}
+                          </span>
                           <span
-                            className={`text-xs px-2 py-0.5 rounded ${
+                            className={`text-xs px-2 py-0.5 rounded mx-3 ${
                               r.response === "YES"
                                 ? "bg-emerald-100 text-emerald-700"
                                 : "bg-rose-100 text-rose-700"
                             }`}
                           >
-                            {r.response}
+                            {r.response === "YES" ? "Approved" : "Declined"}
                           </span>
                           <span className="text-xs text-gray-500">
                             {new Date(r.respondedAt).toLocaleString()}

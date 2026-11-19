@@ -82,24 +82,68 @@ export type ClassSessionRow = {
   teacherId?: string;
 };
 
+/**
+ * Normalises a time from the API ("18:00", "18:00:00" or Jackson's [18, 0]) to "HH:mm:ss".
+ * Returns undefined when there is no usable time — callers must not substitute one.
+ */
+export function toApiTime(value: unknown): string | undefined {
+  if (Array.isArray(value) && value.length >= 2) {
+    const [h, m, sec = 0] = value.map((n) => Number(n));
+    if ([h, m, sec].some((n) => !Number.isInteger(n) || n < 0)) return undefined;
+    if (h > 23 || m > 59 || sec > 59) return undefined;
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${pad(h)}:${pad(m)}:${pad(sec)}`;
+  }
+  if (typeof value !== "string") return undefined;
+  const match = /^(\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(value.trim());
+  if (!match) return undefined;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  const sec = Number(match[3] ?? "0");
+  if (h > 23 || m > 59 || sec > 59) return undefined;
+  return `${String(h).padStart(2, "0")}:${match[2]}:${match[3] ?? "00"}`;
+}
+
+/**
+ * Read-only lookup of the session for a class on a date. Returns null when none exists; never
+ * creates one. A failed lookup throws, so a caller can not mistake "could not check" for
+ * "no session" and create a duplicate.
+ */
+export async function findClassSession(
+  classId: string,
+  sessionDate: string
+): Promise<ClassSessionRow | null> {
+  const existing = await apiFetch(`/api/class-sessions/class/${classId}/date/${sessionDate}`);
+  const list = Array.isArray(existing) ? (existing as ClassSessionRow[]) : [];
+  return list.length > 0 ? list[0] : null;
+}
+
+/**
+ * Returns the session for a class on a date, creating it when there is none. Call this only
+ * when the user is actually recording something (saving attendance) — not to render a page.
+ *
+ * A new session carries the class's own start/end time: pass them in `times` when the caller
+ * has the class record, otherwise they are left out and the backend takes them from the class
+ * (and rejects the request if the class has none). No time is ever made up here, because a
+ * completed session's times become the hours the teacher is paid for.
+ */
 export async function ensureClassSession(
   classId: string,
   sessionDate: string,
-  teacherId?: string
+  teacherId?: string,
+  times?: { startTime?: unknown; endTime?: unknown }
 ): Promise<ClassSessionRow> {
-  const existing = await apiFetch(`/api/class-sessions/class/${classId}/date/${sessionDate}`).catch(
-    () => []
-  );
-  const list = Array.isArray(existing) ? (existing as ClassSessionRow[]) : [];
-  if (list.length > 0) return list[0];
+  const found = await findClassSession(classId, sessionDate);
+  if (found) return found;
 
+  const startTime = toApiTime(times?.startTime);
+  const endTime = toApiTime(times?.endTime);
   const created = (await apiFetch("/api/class-sessions", {
     method: "POST",
     body: JSON.stringify({
       classId,
       sessionDate,
-      startTime: "09:00:00",
-      endTime: "10:30:00",
+      ...(startTime && endTime ? { startTime, endTime } : {}),
       topic: `Session ${sessionDate}`,
       status: "SCHEDULED",
       teacherId: teacherId || undefined,
@@ -131,7 +175,7 @@ export async function loadSessionAttendanceMarks(
 
 export async function saveSessionAttendance(
   session: ClassSessionRow,
-  classId: string,
+  _classId: string,
   records: { studentId: string; status: string; notes?: string }[],
   markComplete: boolean
 ): Promise<void> {
@@ -150,14 +194,10 @@ export async function saveSessionAttendance(
   if (markComplete) {
     await apiFetch(`/api/class-sessions/${session.id}`, {
       method: "PUT",
-      body: JSON.stringify({
-        classId,
-        sessionDate: session.sessionDate,
-        startTime: session.startTime || "09:00:00",
-        endTime: session.endTime || "10:30:00",
-        topic: session.topic || "Class session",
-        status: "COMPLETED",
-      }),
+      // Only the status changes. The backend keeps every field that is not sent, so the
+      // session's own times and topic stay as recorded (they used to be overwritten with a
+      // made-up 09:00–10:30 whenever they were missing here).
+      body: JSON.stringify({ status: "COMPLETED" }),
     });
   }
 }
@@ -196,6 +236,10 @@ export type RosterStudent = {
   status: string;
   classId: string;
   className: string;
+  /** students.parent_id — the legacy single-parent link (a parent USER id), when set. */
+  parentId?: string;
+  /** students.parent_name — the parent's name as typed on the student record, when set. */
+  parentName?: string;
 };
 
 /** Unique students enrolled across the given classes (for teacher/TA roster views). */
@@ -225,6 +269,8 @@ export async function loadRosterStudentsForClasses(
         status: String(s.status ?? "ACTIVE"),
         classId: cls.id,
         className: cls.className,
+        parentId: s.parentId ? String(s.parentId) : undefined,
+        parentName: s.parentName ? String(s.parentName).trim() || undefined : undefined,
       });
     }
   }
@@ -268,7 +314,15 @@ export async function loadParentsForTeacher(): Promise<ParentContact[]> {
       } | null;
       byParentId.set(pid, {
         id: pid,
-        name: user?.fullname || user?.name || user?.email?.split("@")[0] || "Parent",
+        // The user lookup is refused (403) when the parent's account is not in the teacher's
+        // centre, so every such parent used to read just "Parent" and could not be told apart.
+        // Fall back to the name on the student record, then to whose parent this is.
+        name:
+          user?.fullname ||
+          user?.name ||
+          user?.email?.split("@")[0] ||
+          (student.parentId === pid && student.parentName ? student.parentName : "") ||
+          `Parent of ${student.fullname}`,
         childName: student.fullname,
         className: student.className,
       });

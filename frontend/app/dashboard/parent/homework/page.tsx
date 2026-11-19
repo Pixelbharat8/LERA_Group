@@ -4,6 +4,11 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { apiFetch } from "../../../../lib/api";
 import { loadMyChildren } from "../../../../lib/parent-context";
+import {
+  loadSubmissionsForStudent,
+  workStateByAssignment,
+  type AssignmentWorkState,
+} from "../../../../lib/student-context";
 import { useLanguage } from "../../../context/LanguageContext";
 
 interface Child {
@@ -24,7 +29,7 @@ interface Assignment {
   assignedDate?: string;
   dueDate?: string;
   maxScore?: number;
-  isGraded?: boolean;
+  isPublished?: boolean | null;
 }
 
 const TYPE_STYLES: Record<string, string> = {
@@ -45,6 +50,10 @@ export default function ParentHomeworkPage() {
   const [items, setItems] = useState<Assignment[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingItems, setLoadingItems] = useState(false);
+  // The child's own work per assignment id; null = the submissions could not be read, so the
+  // page shows no hand-in status at all rather than guessing.
+  const [workState, setWorkState] = useState<Map<string, AssignmentWorkState> | null>(null);
+  const [loadError, setLoadError] = useState(false);
 
   useEffect(() => { fetchChildren(); }, []);
   useEffect(() => { if (selectedChildId) fetchAssignments(selectedChildId); }, [selectedChildId]);
@@ -65,13 +74,22 @@ export default function ParentHomeworkPage() {
   const fetchAssignments = async (studentId: string) => {
     setLoadingItems(true);
     try {
-      const data = await apiFetch(`/api/assignments?studentId=${studentId}`).catch(() => []);
-      const list: Assignment[] = Array.isArray(data) ? data : (data?.content || []);
+      const [data, submissions] = await Promise.all([
+        apiFetch(`/api/assignments?studentId=${studentId}`),
+        loadSubmissionsForStudent(studentId).catch(() => null),
+      ]);
+      const raw: Assignment[] = Array.isArray(data) ? data : (data?.content || []);
+      // Drafts the teacher has not published are not shown to families.
+      const list = raw.filter((a) => a.isPublished !== false);
       // Soonest due first; undated last.
       list.sort((a, b) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999"));
       setItems(list);
+      setWorkState(submissions ? workStateByAssignment(submissions) : null);
+      setLoadError(false);
     } catch {
       setItems([]);
+      setWorkState(null);
+      setLoadError(true);
     } finally {
       setLoadingItems(false);
     }
@@ -121,13 +139,25 @@ export default function ParentHomeworkPage() {
 
           {loadingItems ? (
             <div className="text-center py-12 text-gray-400">{vi ? "Đang tải bài tập…" : "Loading assignments…"}</div>
+          ) : loadError ? (
+            <div className="text-center py-12 text-red-600 border border-dashed border-red-200 rounded-2xl">
+              {vi ? "Không tải được bài tập. Vui lòng thử lại." : "Assignments could not be loaded. Please try again."}
+            </div>
           ) : items.length === 0 ? (
             <div className="text-center py-12 text-gray-500 border border-dashed border-gray-200 rounded-2xl">
               {vi ? "Chưa có bài tập nào." : "No assignments yet."}
             </div>
           ) : (
             <div className="space-y-3">
+              {workState === null && (
+                <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                  {vi
+                    ? "Chưa tải được trạng thái nộp bài và điểm."
+                    : "Hand-in status and marks could not be loaded."}
+                </p>
+              )}
               {items.map((a) => {
+                const work = workState?.get(String(a.id));
                 const meta = dueMeta(a.dueDate);
                 const type = (a.assignmentType || "HOMEWORK").toUpperCase();
                 return (
@@ -144,10 +174,31 @@ export default function ParentHomeworkPage() {
                           {a.estimatedDurationMinutes ? <span className="text-xs text-gray-400">~{a.estimatedDurationMinutes} {vi ? "phút" : "min"}</span> : null}
                           {a.maxScore ? <span className="text-xs text-gray-400">{vi ? "Điểm tối đa" : "Max"} {a.maxScore}</span> : null}
                         </div>
+                        {work?.feedback && (
+                          <p className="text-sm text-gray-600 mt-2">
+                            <span className="font-medium">{vi ? "Nhận xét" : "Feedback"}:</span> {work.feedback}
+                          </p>
+                        )}
                       </div>
                       <div className="text-right flex-shrink-0">
-                        <span className={`text-sm font-medium ${meta.tone}`}>{meta.label}</span>
-                        {a.isGraded && <p className="text-xs text-green-600 mt-1">{vi ? "Đã chấm" : "Graded"}</p>}
+                        {/* Once handed in, "Overdue" no longer applies — show the plain due date. */}
+                        <span className={`text-sm font-medium ${work ? "text-gray-500" : meta.tone}`}>
+                          {work && a.dueDate ? new Date(a.dueDate + "T00:00:00").toLocaleDateString() : meta.label}
+                        </span>
+                        {workState !== null && (
+                          work?.status === "GRADED" ? (
+                            <p className="text-xs text-green-600 mt-1">
+                              {vi ? "Đã chấm" : "Graded"}
+                              {work.score != null ? `: ${work.score}${a.maxScore ? `/${a.maxScore}` : ""}` : ""}
+                            </p>
+                          ) : work ? (
+                            <p className="text-xs text-blue-600 mt-1">
+                              {vi ? "Đã nộp" : "Submitted"}{work.isLate ? (vi ? " (trễ)" : " (late)") : ""}
+                            </p>
+                          ) : (
+                            <p className="text-xs text-gray-400 mt-1">{vi ? "Chưa nộp" : "Not submitted"}</p>
+                          )
+                        )}
                       </div>
                     </div>
                   </div>

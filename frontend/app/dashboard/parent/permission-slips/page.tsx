@@ -34,6 +34,9 @@ interface Child {
   fullname: string;
   studentCode?: string;
   className?: string;
+  centerId?: string;
+  /** Classes this child is enrolled in; null when that could not be loaded. */
+  classIds: string[] | null;
 }
 
 /**
@@ -75,7 +78,21 @@ export default function ParentPermissionSlipsPage() {
         parentId ? apiFetch(`/api/parents/${parentId}/children`).catch(() => []) : Promise.resolve([]),
         apiFetch("/api/permission-slips/me/responses").catch(() => []),
       ]);
-      const childList: Child[] = Array.isArray(kids) ? kids : kids?.children || [];
+      const rawKids: Omit<Child, "classIds">[] = Array.isArray(kids) ? kids : kids?.children || [];
+      // A class-targeted slip only concerns the children in that class, so each child's
+      // enrolments are needed to decide who to list under it.
+      const childList: Child[] = await Promise.all(
+        rawKids.map(async (k) => {
+          const enr = await apiFetch(`/api/enrollments?studentId=${k.id}`, {}, { silent: true }).catch(() => null);
+          const rows = Array.isArray(enr) ? enr : Array.isArray(enr?.content) ? enr.content : null;
+          return {
+            ...k,
+            classIds: rows
+              ? rows.map((e: { classId?: string }) => (e.classId ? String(e.classId) : "")).filter(Boolean)
+              : null,
+          };
+        })
+      );
       setSlips(Array.isArray(slipsData) ? slipsData : []);
       setChildren(childList);
       setResponses(Array.isArray(respData) ? respData : []);
@@ -94,8 +111,37 @@ export default function ParentPermissionSlipsPage() {
     return responses.find((r) => r.slipId === slipId && r.studentId === studentId);
   }
 
+  /**
+   * The children a slip is actually about: those in the targeted class, or at the targeted
+   * centre; everyone for a whole-school slip. A child whose enrolments could not be loaded is
+   * still listed — the server refuses the answer if they are not in the class.
+   */
+  function childrenFor(slip: PermissionSlip): Child[] {
+    if (slip.classId) {
+      const classId = String(slip.classId);
+      return children.filter((c) => c.classIds === null || c.classIds.includes(classId));
+    }
+    if (slip.centerId) {
+      const centerId = String(slip.centerId);
+      return children.filter((c) => !c.centerId || String(c.centerId) === centerId);
+    }
+    return children;
+  }
+
   async function respond(slipId: string, studentId: string, value: "YES" | "NO") {
     const key = `${slipId}|${studentId}`;
+    // One answer is kept per child, so replying replaces whatever is there. If the other
+    // guardian has already answered differently, make that an explicit choice.
+    const existing = answerFor(slipId, studentId);
+    const byOther = !!existing && !!existing.parentId && !!parentId && String(existing.parentId) !== String(parentId);
+    if (existing && byOther && existing.response !== value) {
+      const ok = window.confirm(
+        `Another guardian already ${existing.response === "YES" ? "approved" : "declined"} this. ` +
+          `Replace their answer with "${value === "YES" ? "Approve" : "Decline"}"?`
+      );
+      if (!ok) return;
+    }
+    setError(null);
     setBusy(key);
     try {
       // parentId intentionally omitted — server derives it from the JWT to
@@ -150,7 +196,9 @@ export default function ParentPermissionSlipsPage() {
         </div>
       ) : (
         <div className="space-y-4">
-          {slips.map((slip) => (
+          {slips.map((slip) => {
+            const slipChildren = childrenFor(slip);
+            return (
             <div key={slip.id} className="bg-white rounded-xl border p-5 shadow-sm">
               <div className="flex items-start justify-between gap-4">
                 <div>
@@ -177,11 +225,17 @@ export default function ParentPermissionSlipsPage() {
                   <div className="p-3 text-sm text-gray-500">
                     No linked children found on your account.
                   </div>
+                ) : slipChildren.length === 0 ? (
+                  <div className="p-3 text-sm text-gray-500">
+                    None of your children are in the class or centre this slip is for.
+                  </div>
                 ) : (
-                  children.map((child) => {
+                  slipChildren.map((child) => {
                     const ans = answerFor(slip.id, child.id);
                     const key = `${slip.id}|${child.id}`;
                     const isBusy = busy === key;
+                    const answeredByOther =
+                      !!ans && !!ans.parentId && !!parentId && String(ans.parentId) !== String(parentId);
                     return (
                       <div key={child.id} className="p-3 flex flex-wrap items-center gap-3">
                         <div className="flex-1 min-w-[180px]">
@@ -201,8 +255,12 @@ export default function ParentPermissionSlipsPage() {
                                 {ans.response === "YES" ? "Approved" : "Declined"}
                               </span>
                               <span className="text-gray-500 ml-2">
+                                {answeredByOther ? "by another guardian · " : "by you · "}
                                 {new Date(ans.respondedAt).toLocaleString()}
                               </span>
+                              {ans.comment && (
+                                <div className="text-gray-600 mt-1">Note: {ans.comment}</div>
+                              )}
                             </div>
                           ) : (
                             <div className="text-xs text-gray-500 mt-1">Not answered yet</div>
@@ -237,7 +295,8 @@ export default function ParentPermissionSlipsPage() {
                 )}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

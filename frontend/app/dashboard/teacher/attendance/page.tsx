@@ -6,10 +6,13 @@ import { useSearchParams } from "next/navigation";
 import { apiFetch } from "../../../../lib/api";
 import {
   ensureClassSession,
+  findClassSession,
   loadScopedClasses,
   loadSessionAttendanceMarks,
   resolveMyTeacherId,
   saveSessionAttendance,
+  toApiTime,
+  type ClassSessionRow,
 } from "../../../../lib/teacher-context";
 
 interface Student {
@@ -21,6 +24,9 @@ interface Student {
 interface Class {
   id: string;
   className: string;
+  /** The class's own scheduled times ("HH:mm:ss"), undefined when none are recorded. */
+  startTime?: string;
+  endTime?: string;
 }
 
 interface AttendanceRecord {
@@ -40,7 +46,11 @@ export default function TeacherAttendancePage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState("");
-  const [attendanceDate, setAttendanceDate] = useState(new Date().toISOString().split("T")[0]);
+  const [error, setError] = useState("");
+  // The session already recorded for the selected class + date, if any. Opening the page or
+  // changing the date only LOOKS for it; a session is created when attendance is saved.
+  const [session, setSession] = useState<ClassSessionRow | null>(null);
+  const [attendanceDate, setAttendanceDate] = useState(new Date().toLocaleDateString("en-CA"));
   const [markComplete, setMarkComplete] = useState(false);
   const [teacherEntityId, setTeacherEntityId] = useState("");
 
@@ -101,7 +111,12 @@ export default function TeacherAttendancePage() {
         return;
       }
       const mapped = await loadScopedClasses("teacher", entityId);
-      const list = mapped.map((c) => ({ id: c.id, className: c.className }));
+      const list: Class[] = mapped.map((c) => ({
+        id: c.id,
+        className: c.className,
+        startTime: toApiTime(c.scheduleTimeStart),
+        endTime: toApiTime(c.scheduleTimeEnd),
+      }));
       setClasses(list);
       if (list.length > 0 && !selectedClassId) {
         setSelectedClassId(classIdParam || list[0].id);
@@ -137,11 +152,14 @@ export default function TeacherAttendancePage() {
         }))
       );
 
-      const session = await ensureClassSession(classId, date, teacherEntityId || undefined);
-      const marks = await loadSessionAttendanceMarks(
-        session.id,
-        valid.map((s) => s.id)
-      );
+      // Look only — never create a session just because the page was opened or the date changed.
+      const existing = await findClassSession(classId, date);
+      const marks: Record<string, string> = existing
+        ? await loadSessionAttendanceMarks(
+            existing.id,
+            valid.map((s) => s.id)
+          )
+        : {};
       const records: Record<string, AttendanceRecord> = {};
       valid.forEach((student) => {
         records[student.id] = {
@@ -151,11 +169,15 @@ export default function TeacherAttendancePage() {
         };
       });
       setAttendanceRecords(records);
-      setMarkComplete(session.status === "COMPLETED");
+      setSession(existing);
+      setMarkComplete(existing?.status === "COMPLETED");
+      setError("");
     } catch (err) {
       console.error(err);
       setStudents([]);
       setAttendanceRecords({});
+      setSession(null);
+      setError("Could not load attendance for this class and date. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -167,15 +189,24 @@ export default function TeacherAttendancePage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError("");
+    setSuccess("");
+    if (!session && !classHasTimes) {
+      setError(NO_TIMES_MESSAGE);
+      return;
+    }
     setSaving(true);
     try {
-      const session = await ensureClassSession(
+      // First save for this class + date creates the session, with the class's real times.
+      const saved = await ensureClassSession(
         selectedClassId,
         attendanceDate,
-        teacherEntityId || undefined
+        teacherEntityId || undefined,
+        { startTime: selectedClass?.startTime, endTime: selectedClass?.endTime }
       );
+      setSession(saved);
       await saveSessionAttendance(
-        session,
+        saved,
         selectedClassId,
         Object.values(attendanceRecords).map((r) => ({
           studentId: r.studentId,
@@ -183,6 +214,7 @@ export default function TeacherAttendancePage() {
         })),
         markComplete
       );
+      if (markComplete) setSession({ ...saved, status: "COMPLETED" });
       setSuccess(
         markComplete
           ? "Attendance saved and session marked complete."
@@ -191,10 +223,24 @@ export default function TeacherAttendancePage() {
       setTimeout(() => setSuccess(""), 3000);
     } catch (err) {
       console.error(err);
+      const message = err instanceof Error && err.message ? err.message : "";
+      setError(message ? `Attendance was not saved: ${message}` : "Attendance was not saved. Please try again.");
     } finally {
       setSaving(false);
     }
   };
+
+  const selectedClass = classes.find((c) => c.id === selectedClassId);
+  const classHasTimes = Boolean(selectedClass?.startTime && selectedClass?.endTime);
+  const NO_TIMES_MESSAGE =
+    "This class has no start and end time recorded, so a session cannot be created for it. Ask your centre to set the class schedule times, then take attendance.";
+  const hhmm = (t?: string) => (t ? String(t).slice(0, 5) : "");
+  // The times this attendance is recorded against: the existing session's, else the class's.
+  const sessionTimeLabel = session
+    ? [hhmm(session.startTime), hhmm(session.endTime)].filter(Boolean).join("–")
+    : classHasTimes
+      ? `${hhmm(selectedClass?.startTime)}–${hhmm(selectedClass?.endTime)}`
+      : "";
 
   const markAllPresent = () => {
     const updated: Record<string, AttendanceRecord> = {};
@@ -216,6 +262,7 @@ export default function TeacherAttendancePage() {
       </div>
 
       {success && <div className="bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded">{success}</div>}
+      {error && <div role="alert" className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded">{error}</div>}
 
       <div className="bg-white rounded-lg shadow p-6">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -228,7 +275,7 @@ export default function TeacherAttendancePage() {
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">Date *</label>
-            <input type="date" value={attendanceDate} onChange={(e) => setAttendanceDate(e.target.value)} max={new Date().toISOString().split("T")[0]} className="w-full px-4 py-2 border rounded-lg" />
+            <input type="date" value={attendanceDate} onChange={(e) => setAttendanceDate(e.target.value)} max={new Date().toLocaleDateString("en-CA")} className="w-full px-4 py-2 border rounded-lg" />
           </div>
         </div>
       </div>
@@ -258,6 +305,17 @@ export default function TeacherAttendancePage() {
               ))}
             </div>
             <div className="p-6 bg-gray-50 border-t space-y-4">
+              {session ? (
+                <p className="text-sm text-gray-600">
+                  Session on {attendanceDate}{sessionTimeLabel ? `, ${sessionTimeLabel}` : ""} — {session.status === "COMPLETED" ? "completed" : "attendance can still be changed"}.
+                </p>
+              ) : classHasTimes ? (
+                <p className="text-sm text-gray-600">
+                  No attendance has been saved for {attendanceDate} yet. Saving will record a session at the class time, {sessionTimeLabel}.
+                </p>
+              ) : (
+                <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded px-3 py-2">{NO_TIMES_MESSAGE}</p>
+              )}
               <label className="flex items-center gap-2 text-sm text-gray-700">
                 <input
                   type="checkbox"
@@ -267,7 +325,7 @@ export default function TeacherAttendancePage() {
                 />
                 Mark session complete (syncs to payroll when enabled)
               </label>
-              <button type="submit" disabled={saving} className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-400">{saving ? "Saving..." : "Save Attendance"}</button>
+              <button type="submit" disabled={saving || (!session && !classHasTimes)} className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:bg-gray-400">{saving ? "Saving..." : "Save Attendance"}</button>
             </div>
           </form>
         </div>

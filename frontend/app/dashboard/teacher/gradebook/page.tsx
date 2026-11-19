@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { apiFetch } from "@/lib/api";
 import { resolveMyTeacherId } from "@/lib/teacher-context";
@@ -18,6 +18,7 @@ export default function GradebookPage() {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const pendingExamIdRef = useRef("");
 
   // Teachers can't list all classes (the bare /api/classes 403s with "centerId required");
   // use the teacher-scoped endpoint so the gradebook actually shows the teacher's own classes.
@@ -34,8 +35,33 @@ export default function GradebookPage() {
   useEffect(() => {
     setExams([]); setExamId(""); setRows([]);
     if (!classId) return;
-    apiFetch(`/api/exams?classId=${classId}`, {}, { silent: true }).then((d) => setExams(Array.isArray(d) ? d : [])).catch(() => {});
+    apiFetch(`/api/exams?classId=${classId}`, {}, { silent: true })
+      .then((d) => {
+        const list = Array.isArray(d) ? d : [];
+        setExams(list);
+        // Deep link (?classId=&examId=): open that exam's sheet once its class's exams are loaded.
+        const wanted = pendingExamIdRef.current;
+        if (wanted) {
+          pendingExamIdRef.current = "";
+          if (list.some((x: any) => String(x?.id) === wanted)) setExamId(wanted);
+        }
+      })
+      .catch(() => {});
   }, [classId]);
+
+  // "Grade Students" on the grades page links here with ?classId=&examId= so the teacher lands
+  // on that exam's grade sheet. Declared after the class effect so its reset does not undo this.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const wantedClass = (q.get("classId") || "").trim();
+    const wantedExam = (q.get("examId") || "").trim();
+    if (wantedClass) {
+      pendingExamIdRef.current = wantedExam;
+      setClassId(wantedClass);
+    } else if (wantedExam) {
+      setExamId(wantedExam);
+    }
+  }, []);
 
   useEffect(() => {
     if (!examId) { setRows([]); setExam(null); return; }
