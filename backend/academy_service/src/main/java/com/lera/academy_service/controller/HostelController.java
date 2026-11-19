@@ -30,12 +30,15 @@ public class HostelController {
     private final HostelRoomRepository rooms;
     private final HostelRegistrationRepository registrations;
     private final com.lera.academy_service.security.AcademyAuthorizationService authz;
+    private final com.lera.academy_service.repository.StudentRepository students;
 
     public HostelController(HostelRoomRepository rooms, HostelRegistrationRepository registrations,
-                            com.lera.academy_service.security.AcademyAuthorizationService authz) {
+                            com.lera.academy_service.security.AcademyAuthorizationService authz,
+                            com.lera.academy_service.repository.StudentRepository students) {
         this.rooms = rooms;
         this.registrations = registrations;
         this.authz = authz;
+        this.students = students;
     }
 
     private Map<String, Object> roomDto(HostelRoom r) {
@@ -147,8 +150,18 @@ public class HostelController {
 
     @GetMapping("/my-registration")
     public ResponseEntity<Map<String, Object>> myRegistration(@RequestParam(required = false) UUID studentId) {
-        if (studentId == null) return ResponseEntity.ok(null);
-        authz.assertCanViewStudent(studentId);   // only the student's own people / their centre's staff
+        if (studentId == null) {
+            // "My" registration belongs to the signed-in user's own student record, found from the
+            // token. Staff and administrators have no student record, so they have no room: the
+            // answer for them is "none", never somebody else's registration.
+            studentId = com.lera.academy_service.security.CurrentUser.id()
+                    .flatMap(students::findByUserId)
+                    .map(com.lera.academy_service.entity.Student::getId)
+                    .orElse(null);
+            if (studentId == null) return ResponseEntity.ok(null);
+        } else {
+            authz.assertCanViewStudent(studentId);   // only the student's own people / their centre's staff
+        }
         return registrations.findByStudentIdOrderByCreatedAtDesc(studentId).stream()
                 .findFirst().map(reg -> ResponseEntity.ok(registrationDto(reg)))
                 .orElse(ResponseEntity.ok(null));

@@ -19,6 +19,7 @@ export default function TimetablePage() {
   const [language, setLanguage] = useState("EN");
   const [timetable, setTimetable] = useState<TimeSlot[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState<TimeSlot | null>(null);
   const [viewMode, setViewMode] = useState<"week" | "day">("week");
   const [currentDay, setCurrentDay] = useState(new Date().getDay());
@@ -31,6 +32,7 @@ export default function TimetablePage() {
 
   const fetchTimetable = async () => {
     setIsLoading(true);
+    setLoadFailed(false);
     try {
       const data = await apiFetch("/api/timetable/my-schedule");
       if (Array.isArray(data) && data.length > 0) {
@@ -41,8 +43,10 @@ export default function TimetablePage() {
           // cell came out empty. dayIndex is the resolved number; a day the backend could not
           // resolve is dropped below rather than silently filed under Monday.
           day: typeof slot.dayIndex === "number" ? slot.dayIndex : null,
-          startTime: slot.startTime || "08:00",
-          endTime: slot.endTime || "08:45",
+          // A class with no time recorded has no time: it is listed under "—" rather than given
+          // an invented 08:00 lesson. Times arrive as "HH:mm" or "HH:mm:ss".
+          startTime: typeof slot.startTime === "string" ? slot.startTime.slice(0, 5) : "",
+          endTime: typeof slot.endTime === "string" ? slot.endTime.slice(0, 5) : "",
           subject: slot.subject || slot.courseName || slot.className || "Class",
           teacher: slot.teacherName || slot.teacher || "",
           room: slot.room || slot.roomName || "",
@@ -53,6 +57,7 @@ export default function TimetablePage() {
       }
     } catch {
       setTimetable([]);
+      setLoadFailed(true);
     } finally {
       setIsLoading(false);
     }
@@ -66,14 +71,22 @@ export default function TimetablePage() {
     ? ["CN", "T2", "T3", "T4", "T5", "T6", "T7"]
     : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-  const timeSlots = [
-    "07:30", "08:20", "09:20", "10:10", "11:00",
-    "13:30", "14:15", "15:00", "15:45"
-  ];
+  // Monday first, Sunday last — weekend classes are ordinary here, so Sunday is a column too.
+  const weekDays = [1, 2, 3, 4, 5, 6, 0];
 
-  const getSlotForDayAndTime = (day: number, time: string) => {
-    return timetable.find(slot => slot.day === day && slot.startTime === time);
+  // One row per start time that really occurs. A fixed list of period times hid every class
+  // that started at any other time (an evening 17:30 or 18:00 class never appeared).
+  const timeSlots = Array.from(new Set(timetable.map(slot => slot.startTime))).sort((a, b) => {
+    if (a === "") return 1;
+    if (b === "") return -1;
+    return a.localeCompare(b);
+  });
+
+  const getSlotsForDayAndTime = (day: number, time: string) => {
+    return timetable.filter(slot => slot.day === day && slot.startTime === time);
   };
+
+  const showTime = (time: string) => time || "—";
 
   const getTodaySchedule = () => {
     return timetable
@@ -135,8 +148,8 @@ export default function TimetablePage() {
           </h1>
           <p className="text-gray-600 mt-1">
             {language === "VI"
-              ? "Xem lịch học của bạn"
-              : "View your class schedule"}
+              ? "Lịch các lớp học theo tuần"
+              : "Weekly class schedule"}
           </p>
         </div>
         <div className="flex gap-2">
@@ -204,7 +217,7 @@ export default function TimetablePage() {
                 {language === "VI" ? "Giáo viên" : "Teachers"}
               </p>
               <p className="text-2xl font-bold text-gray-900">
-                {new Set(timetable.map(s => s.teacher)).size}
+                {new Set(timetable.map(s => s.teacher).filter(Boolean)).size}
               </p>
             </div>
           </div>
@@ -219,7 +232,7 @@ export default function TimetablePage() {
                 {language === "VI" ? "Phòng học" : "Rooms"}
               </p>
               <p className="text-2xl font-bold text-gray-900">
-                {new Set(timetable.map(s => s.room)).size}
+                {new Set(timetable.map(s => s.room).filter(Boolean)).size}
               </p>
             </div>
           </div>
@@ -238,11 +251,11 @@ export default function TimetablePage() {
               </p>
               <h3 className="text-xl font-bold mt-1">{nextClass.subject}</h3>
               <p className="text-blue-100 mt-1">
-                {nextClass.teacher} • {nextClass.room}
+                {[nextClass.teacher, nextClass.room].filter(Boolean).join(" • ")}
               </p>
             </div>
             <div className="text-right">
-              <p className="text-3xl font-bold">{nextClass.startTime}</p>
+              <p className="text-3xl font-bold">{showTime(nextClass.startTime)}</p>
               <p className="text-blue-200">{days[nextClass.day]}</p>
             </div>
           </div>
@@ -252,6 +265,16 @@ export default function TimetablePage() {
       {isLoading ? (
         <div className="text-center py-8 text-gray-500">
           {language === "VI" ? "Đang tải..." : "Loading..."}
+        </div>
+      ) : loadFailed ? (
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-6 text-center text-red-700">
+          {language === "VI"
+            ? "Không tải được thời khóa biểu. Vui lòng thử lại."
+            : "The timetable could not be loaded. Please try again."}
+        </div>
+      ) : timetable.length === 0 ? (
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 py-10 text-center text-gray-500">
+          {language === "VI" ? "Chưa có lớp học nào trong thời khóa biểu." : "No classes on the timetable."}
         </div>
       ) : viewMode === "week" ? (
         /* Week View */
@@ -263,7 +286,7 @@ export default function TimetablePage() {
                   <th className="p-3 text-left text-sm font-medium text-gray-600 border-b border-r border-gray-200 w-20">
                     {language === "VI" ? "Giờ" : "Time"}
                   </th>
-                  {[1, 2, 3, 4, 5, 6].map(day => (
+                  {weekDays.map(day => (
                     <th 
                       key={day} 
                       className={`p-3 text-center text-sm font-medium border-b border-r border-gray-200 ${
@@ -279,26 +302,31 @@ export default function TimetablePage() {
                 {timeSlots.map((time, timeIndex) => (
                   <tr key={time} className={timeIndex % 2 === 0 ? "bg-white" : "bg-gray-50"}>
                     <td className="p-2 text-sm text-gray-600 border-r border-gray-200 text-center font-medium">
-                      {time}
+                      {showTime(time)}
                     </td>
-                    {[1, 2, 3, 4, 5, 6].map(day => {
-                      const slot = getSlotForDayAndTime(day, time);
+                    {weekDays.map(day => {
+                      const slots = getSlotsForDayAndTime(day, time);
                       return (
                         <td 
                           key={`${day}-${time}`} 
-                          className="p-1 border-r border-gray-200 min-w-[120px] h-16"
+                          className="p-1 border-r border-gray-200 min-w-[120px] h-16 align-top"
                         >
-                          {slot && (
-                            <button
-                              onClick={() => setSelectedSlot(slot)}
-                              className={`w-full h-full ${slot.color} text-white rounded-lg p-2 text-left hover:opacity-90 transition-opacity ${
-                                isCurrentSlot(slot) ? "ring-2 ring-yellow-400 ring-offset-1" : ""
-                              }`}
-                            >
-                              <p className="text-xs font-medium truncate">{slot.subject}</p>
-                              <p className="text-xs opacity-80 truncate">{slot.room}</p>
-                            </button>
-                          )}
+                          <div className="flex flex-col gap-1">
+                            {slots.map(slot => (
+                              <button
+                                key={slot.id}
+                                onClick={() => setSelectedSlot(slot)}
+                                className={`w-full ${slot.color} text-white rounded-lg p-2 text-left hover:opacity-90 transition-opacity ${
+                                  isCurrentSlot(slot) ? "ring-2 ring-yellow-400 ring-offset-1" : ""
+                                }`}
+                              >
+                                <p className="text-xs font-medium truncate">{slot.subject}</p>
+                                <p className="text-xs opacity-80 truncate">
+                                  {[slot.endTime ? `${slot.startTime}–${slot.endTime}` : "", slot.room].filter(Boolean).join(" · ")}
+                                </p>
+                              </button>
+                            ))}
+                          </div>
                         </td>
                       );
                     })}
@@ -313,7 +341,7 @@ export default function TimetablePage() {
         <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
           {/* Day Selector */}
           <div className="flex gap-2 mb-4 overflow-x-auto pb-2">
-            {[1, 2, 3, 4, 5, 6].map(day => (
+            {weekDays.map(day => (
               <button
                 key={day}
                 onClick={() => setCurrentDay(day)}
@@ -349,7 +377,7 @@ export default function TimetablePage() {
                   }`}
                 >
                   <div className="text-center">
-                    <p className="text-lg font-bold text-gray-900">{slot.startTime}</p>
+                    <p className="text-lg font-bold text-gray-900">{showTime(slot.startTime)}</p>
                     <p className="text-sm text-gray-500">{slot.endTime}</p>
                   </div>
                   <div className={`w-1 h-16 rounded-full ${slot.color}`} />
@@ -358,9 +386,11 @@ export default function TimetablePage() {
                     <p className="text-sm text-gray-600">{slot.teacher}</p>
                   </div>
                   <div className="text-right">
-                    <span className="px-3 py-1 bg-gray-200 text-gray-700 rounded-full text-sm">
-                      {slot.room}
-                    </span>
+                    {slot.room && (
+                      <span className="px-3 py-1 bg-gray-200 text-gray-700 rounded-full text-sm">
+                        {slot.room}
+                      </span>
+                    )}
                     {isCurrentSlot(slot) && (
                       <span className="block mt-1 text-xs text-blue-600 font-medium">
                         {language === "VI" ? "Đang diễn ra" : "In Progress"}
@@ -397,21 +427,25 @@ export default function TimetablePage() {
                 <span className="text-2xl">⏰</span>
                 <div>
                   <p className="text-sm text-gray-600">{language === "VI" ? "Thời gian" : "Time"}</p>
-                  <p className="font-medium text-gray-900">{selectedSlot.startTime} - {selectedSlot.endTime}</p>
+                  <p className="font-medium text-gray-900">
+                    {selectedSlot.startTime
+                      ? [selectedSlot.startTime, selectedSlot.endTime].filter(Boolean).join(" - ")
+                      : (language === "VI" ? "Chưa ghi nhận" : "Not recorded")}
+                  </p>
                 </div>
               </div>
               <div className="flex items-center gap-3">
                 <span className="text-2xl">👨‍🏫</span>
                 <div>
                   <p className="text-sm text-gray-600">{language === "VI" ? "Giáo viên" : "Teacher"}</p>
-                  <p className="font-medium text-gray-900">{selectedSlot.teacher}</p>
+                  <p className="font-medium text-gray-900">{selectedSlot.teacher || "—"}</p>
                 </div>
               </div>
               <div className="flex items-center gap-3">
                 <span className="text-2xl">🚪</span>
                 <div>
                   <p className="text-sm text-gray-600">{language === "VI" ? "Phòng học" : "Room"}</p>
-                  <p className="font-medium text-gray-900">{selectedSlot.room}</p>
+                  <p className="font-medium text-gray-900">{selectedSlot.room || "—"}</p>
                 </div>
               </div>
             </div>

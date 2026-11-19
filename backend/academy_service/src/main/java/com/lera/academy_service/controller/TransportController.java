@@ -12,6 +12,11 @@ import com.lera.academy_service.repository.TransportScheduleRepository;
 import com.lera.academy_service.repository.VehicleRepository;
 import com.lera.academy_service.repository.TransportDriverRepository;
 import com.lera.academy_service.repository.StudentTransportRepository;
+import com.lera.academy_service.repository.RouteStopRepository;
+import com.lera.academy_service.repository.StudentRepository;
+import com.lera.academy_service.entity.RouteStop;
+import com.lera.academy_service.entity.Student;
+import com.lera.academy_service.security.CurrentUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -38,6 +43,8 @@ public class TransportController {
     private final StudentTransportRepository studentTransportRepository;
     private final TransportScheduleRepository transportScheduleRepository;
     private final AcademyAuthorizationService authz;
+    private final RouteStopRepository routeStopRepository;
+    private final StudentRepository studentRepository;
 
     /**
      * A TransportRoute row holds only the route itself; the times live on TransportSchedule, the
@@ -294,6 +301,13 @@ public class TransportController {
         requireField(registration.getRouteId(), "routeId");
         requireField(registration.getStopId(), "stopId");
         requireField(registration.getTransportType(), "transportType");
+        authz.assertCanViewStudent(registration.getStudentId());   // can't register a student you can't access
+        RouteStop stop = routeStopRepository.findById(registration.getStopId()).orElse(null);
+        if (stop == null || !registration.getRouteId().equals(stop.getRouteId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Transport registration requires a stop on the chosen route");
+        }
+        registration.setId(null);
         if (registration.getStartDate() == null) registration.setStartDate(LocalDateTime.now());
         if (registration.getStatus() == null || registration.getStatus().isBlank()) {
             registration.setStatus("PENDING");
@@ -316,11 +330,59 @@ public class TransportController {
         }).orElse(ResponseEntity.notFound().build());
     }
 
-    // The caller's own registration is resolved via Academy's user→student link, which isn't wired
-    // in this controller; return an honest empty result rather than fabricating a registration.
+    /** The stops of one route, in travel order — what a registration's stopId is chosen from. */
+    @GetMapping("/routes/{id}/stops")
+    public ResponseEntity<List<Map<String, Object>>> getRouteStops(@PathVariable String id) {
+        UUID routeId = parseUuid(id);
+        if (routeId == null) return ResponseEntity.ok(List.of());
+        List<Map<String, Object>> out = new ArrayList<>();
+        routeStopRepository.findAll().stream()
+                .filter(st -> routeId.equals(st.getRouteId()) && !Boolean.FALSE.equals(st.getIsActive()))
+                .sorted(Comparator.comparing(RouteStop::getStopOrder, Comparator.nullsLast(Comparator.naturalOrder())))
+                .forEach(st -> {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("id", st.getId());
+                    m.put("name", st.getStopName());
+                    m.put("nameVi", st.getStopNameVi());
+                    m.put("address", st.getAddress());
+                    m.put("stopOrder", st.getStopOrder());
+                    out.add(m);
+                });
+        return ResponseEntity.ok(out);
+    }
+
+    /**
+     * The signed-in user's own transport registration, found through their student record from the
+     * token. Staff and administrators have no student record, so the answer for them is 204 — this
+     * used to be an unconditional 204 for everybody, which left "My Registration" permanently empty.
+     */
     @GetMapping("/my-registration")
-    public ResponseEntity<StudentTransport> getMyRegistration(
-            @RequestHeader(value = "X-User-Id", required = false) String userId) {
-        return ResponseEntity.noContent().build();
+    public ResponseEntity<Map<String, Object>> getMyRegistration() {
+        UUID studentId = CurrentUser.id()
+                .flatMap(studentRepository::findByUserId)
+                .map(Student::getId)
+                .orElse(null);
+        if (studentId == null) return ResponseEntity.noContent().build();
+        StudentTransport reg = studentTransportRepository.findByStudentIdOrderByCreatedAtDesc(studentId)
+                .stream().findFirst().orElse(null);
+        if (reg == null) return ResponseEntity.noContent().build();
+
+        TransportRoute route = reg.getRouteId() == null ? null
+                : transportRouteRepository.findById(reg.getRouteId().toString()).orElse(null);
+        RouteStop stop = reg.getStopId() == null ? null
+                : routeStopRepository.findById(reg.getStopId()).orElse(null);
+
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", reg.getId());
+        m.put("studentId", reg.getStudentId());
+        m.put("routeId", reg.getRouteId());
+        m.put("routeName", route == null ? null : route.getRouteName());
+        m.put("stopId", reg.getStopId());
+        m.put("stopName", stop == null ? null : stop.getStopName());
+        m.put("transportType", reg.getTransportType());
+        m.put("monthlyFee", reg.getMonthlyFee());
+        m.put("startDate", reg.getStartDate());
+        m.put("status", reg.getStatus() == null ? null : reg.getStatus().toLowerCase());
+        return ResponseEntity.ok(m);
     }
 }

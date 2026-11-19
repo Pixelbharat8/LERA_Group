@@ -12,6 +12,9 @@ import com.lera.academy_service.repository.BookRepository;
 import com.lera.academy_service.repository.BookReservationRepository;
 import com.lera.academy_service.repository.LibraryFineRepository;
 import com.lera.academy_service.repository.PublisherRepository;
+import com.lera.academy_service.repository.StudentRepository;
+import com.lera.academy_service.entity.Student;
+import com.lera.academy_service.security.CurrentUser;
 import com.lera.academy_service.security.AcademyRoles;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -44,6 +47,7 @@ public class LibraryController {
     private final AuthorRepository authorRepository;
     private final BookCategoryRepository bookCategoryRepository;
     private final PublisherRepository publisherRepository;
+    private final StudentRepository studentRepository;
 
     private static final String CIRCULATION_TODO =
             "Library circulation (borrow/return/renew/reserve/pay) is not implemented yet; nothing was changed.";
@@ -171,8 +175,20 @@ public class LibraryController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
+    /**
+     * Borrowings. With {@code mine=true} the answer is the signed-in user's own loans, found
+     * through their student record from the token — empty for staff and administrators, who have
+     * no student record. Without it this is the library's whole loan register (a staff view), and
+     * each row names the borrower so it cannot be mistaken for the caller's own books.
+     */
     @GetMapping("/borrowed")
-    public ResponseEntity<?> getBorrowedBooks(@RequestParam(required = false) String studentId) {
+    public ResponseEntity<?> getBorrowedBooks(@RequestParam(required = false) String studentId,
+                                              @RequestParam(required = false) Boolean mine) {
+        if (Boolean.TRUE.equals(mine)) {
+            UUID own = CurrentUser.id().flatMap(studentRepository::findByUserId).map(Student::getId).orElse(null);
+            if (own == null) return ResponseEntity.ok(List.of());
+            return ResponseEntity.ok(withBookTitles(bookBorrowingRepository.findByStudentId(own)));
+        }
         UUID student = parseUuid(studentId);
         if (student != null) return ResponseEntity.ok(withBookTitles(bookBorrowingRepository.findByStudentId(student)));
         if (studentId != null && !studentId.isBlank()) return ResponseEntity.ok(List.of());
@@ -193,12 +209,24 @@ public class LibraryController {
                 : bookRepository.findAllById(bookIds).stream()
                         .collect(Collectors.toMap(Book::getId, b -> b, (a, b) -> a));
 
+        // The borrower's name, in one query as well: a loan register that lists only book titles
+        // does not say whose loans they are.
+        Set<UUID> studentIds = borrowings.stream()
+                .map(BookBorrowing::getStudentId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<UUID, String> studentNames = new HashMap<>();
+        if (!studentIds.isEmpty()) {
+            for (Student st : studentRepository.findAllById(studentIds)) studentNames.put(st.getId(), st.getFullname());
+        }
+
         List<Map<String, Object>> out = new ArrayList<>(borrowings.size());
         for (BookBorrowing borrowing : borrowings) {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", borrowing.getId());
             row.put("bookId", borrowing.getBookId());
             row.put("studentId", borrowing.getStudentId());
+            row.put("studentName", borrowing.getStudentId() != null ? studentNames.get(borrowing.getStudentId()) : null);
             row.put("borrowDate", borrowing.getBorrowDate());
             row.put("dueDate", borrowing.getDueDate());
             row.put("returnDate", borrowing.getReturnDate());

@@ -148,10 +148,11 @@ public class AiController {
                                   @AuthenticationPrincipal AuthUser authUser) {
         try {
             String message = (String) request.get("message");
-            String subject = (String) request.getOrDefault("subject", "English");
             String model = (String) request.getOrDefault("model", "gpt-4o-mini");
-            String systemPrompt = (String) request.getOrDefault("systemPrompt",
-                "You are an expert " + subject + " tutor helping students learn. Be clear, helpful, and encouraging.");
+            Object customPrompt = request.get("systemPrompt");
+            String systemPrompt = customPrompt instanceof String p && !p.isBlank()
+                    ? p
+                    : tutorPrompt(request.get("subject"), request.get("language"));
 
             java.util.UUID me = uid(authUser);
             Map<String, Object> response = new HashMap<>();
@@ -185,6 +186,31 @@ public class AiController {
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("error", "An unexpected error occurred"));
         }
+    }
+
+    /**
+     * The tutor's system prompt. The tutor page sends {@code subject: null} when no subject is
+     * picked; getOrDefault returns that null (the key is present), so the prompt used to read
+     * "You are an expert null tutor". No subject now means a general tutor. The page's language was
+     * also ignored, so a Vietnamese-language session was answered in whatever the model chose.
+     */
+    static String tutorPrompt(Object subject, Object language) {
+        String topic = subject instanceof String s ? s.replaceAll("[^\\p{L}\\p{N} &-]", " ").trim() : "";
+        if (topic.length() > 60) topic = topic.substring(0, 60).trim();
+        StringBuilder prompt = new StringBuilder();
+        if (topic.isEmpty() || topic.equalsIgnoreCase("null")) {
+            prompt.append("You are an expert tutor helping students learn across their school subjects.");
+        } else {
+            prompt.append("You are an expert ").append(topic).append(" tutor helping students learn.");
+        }
+        prompt.append(" Be clear, helpful, and encouraging.");
+        String lang = language instanceof String l ? l.trim().toUpperCase() : "";
+        if (lang.equals("VI") || lang.equals("VN") || lang.startsWith("VIET")) {
+            prompt.append(" Reply in Vietnamese.");
+        } else if (lang.equals("EN") || lang.startsWith("ENGL")) {
+            prompt.append(" Reply in English.");
+        }
+        return prompt.toString();
     }
 
     private final com.fasterxml.jackson.databind.ObjectMapper json = new com.fasterxml.jackson.databind.ObjectMapper();

@@ -45,6 +45,24 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 
+/**
+ * Nothing in the application reads a saved form configuration yet: the student, teacher,
+ * enrolment and other forms are still built from their own fixed field lists. Saying so here
+ * keeps an administrator from editing a form and expecting the live one to change.
+ */
+function NotAppliedNotice() {
+  return (
+    <div
+      role="note"
+      className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+    >
+      <strong>Saved configurations are not yet applied to live forms.</strong>{" "}
+      You can create and edit configurations here and they are stored, but the forms people fill in
+      across the system do not read them yet, so changes made on this screen have no visible effect.
+    </div>
+  );
+}
+
 export default function FormConfigurationPage() {
   const { 
     allConfigs, 
@@ -140,6 +158,7 @@ export default function FormConfigurationPage() {
         <h1 className="text-2xl font-bold mb-6">
           {isCreating ? 'Create New Form Configuration' : 'Edit Form Configuration'}
         </h1>
+        <NotAppliedNotice />
         <FormConfigEditor
           formConfig={editingConfig || createNewConfig()}
           onSave={handleSave}
@@ -173,6 +192,8 @@ export default function FormConfigurationPage() {
           Create New Form
         </Button>
       </div>
+
+      <NotAppliedNotice />
 
       {/* Search */}
       <Card className="mb-6">

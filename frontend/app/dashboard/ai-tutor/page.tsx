@@ -17,6 +17,18 @@ interface Subject {
   icon: string;
 }
 
+// Subject id → the name sent to the tutor.
+const SUBJECT_NAMES: Record<string, string> = {
+  math: "Mathematics",
+  physics: "Physics",
+  chemistry: "Chemistry",
+  biology: "Biology",
+  english: "English",
+  history: "History",
+  geography: "Geography",
+  computer: "Computer Science",
+};
+
 export default function AITutorPage() {
   const [language, setLanguage] = useState("EN");
   const [messages, setMessages] = useState<Message[]>([]);
@@ -85,7 +97,9 @@ export default function AITutorPage() {
         method: "POST",
         body: JSON.stringify({
           message: input,
-          subject: selectedSubject,
+          // The subject's English name (the tutor prompt is written in English), left out when
+          // none is picked so the tutor answers as a general tutor.
+          ...(selectedSubject && SUBJECT_NAMES[selectedSubject] ? { subject: SUBJECT_NAMES[selectedSubject] } : {}),
           language: language
         })
       });
@@ -93,9 +107,11 @@ export default function AITutorPage() {
       const assistantMessage: Message = {
         id: (Date.now() + 1).toString(),
         role: "assistant",
+        // No reply came back: say so. A canned "I understand your question…" here read as if the
+        // tutor had answered.
         content: data?.response || data?.message || (language === "VI"
-          ? "Tôi hiểu câu hỏi của bạn. Để trả lời tốt hơn, bạn có thể cung cấp thêm chi tiết không?"
-          : "I understand your question. Could you provide more details?"),
+          ? "Trợ lý AI không trả về câu trả lời. Vui lòng thử lại."
+          : "The AI tutor did not return an answer. Please try again."),
         timestamp: new Date()
       };
       setMessages(prev => [...prev, assistantMessage]);

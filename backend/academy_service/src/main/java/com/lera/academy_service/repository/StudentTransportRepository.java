@@ -8,4 +8,7 @@ import java.util.UUID;
 
 @Repository
 public interface StudentTransportRepository extends JpaRepository<StudentTransport, UUID> {
+
+    /** A student's transport registrations, newest first. */
+    java.util.List<StudentTransport> findByStudentIdOrderByCreatedAtDesc(UUID studentId);
 }

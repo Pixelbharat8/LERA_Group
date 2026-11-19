@@ -4,7 +4,10 @@ import com.lera.academy_service.entity.BookstoreOrder;
 import com.lera.academy_service.entity.BookstoreProduct;
 import com.lera.academy_service.repository.BookstoreOrderRepository;
 import com.lera.academy_service.repository.BookstoreProductRepository;
+import com.lera.academy_service.repository.TeacherRepository;
 import com.lera.academy_service.security.AcademyRoles;
+import com.lera.academy_service.security.AuthUser;
+import com.lera.academy_service.security.CurrentUser;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -33,11 +36,14 @@ public class BookstoreController {
     private final BookstoreProductRepository products;
     private final BookstoreOrderRepository orders;
     private final ObjectMapper objectMapper;
+    private final TeacherRepository teachers;
 
-    public BookstoreController(BookstoreProductRepository products, BookstoreOrderRepository orders, ObjectMapper objectMapper) {
+    public BookstoreController(BookstoreProductRepository products, BookstoreOrderRepository orders,
+                               ObjectMapper objectMapper, TeacherRepository teachers) {
         this.products = products;
         this.orders = orders;
         this.objectMapper = objectMapper;
+        this.teachers = teachers;
     }
 
     // ---- products ----
@@ -117,10 +123,23 @@ public class BookstoreController {
     @PostMapping("/orders")
     public ResponseEntity<BookstoreOrder> createOrder(@RequestBody Map<String, Object> req) {
         BookstoreOrder o = new BookstoreOrder();
-        o.setCustomerName(req.get("customerName") != null ? req.get("customerName").toString() : null);
+        // Who the order is for. Staff taking an order at the counter may name the customer; the
+        // shop page sends neither field, and those orders used to be saved with no customer at all.
+        // In that case the customer is the signed-in user, taken from the token — never the body.
+        String namedCustomer = req.get("customerName") != null ? req.get("customerName").toString().trim() : "";
+        UUID namedCustomerId = null;
         if (req.get("customerId") != null) {
-            try { o.setCustomerId(UUID.fromString(req.get("customerId").toString())); } catch (IllegalArgumentException ignored) {}
+            try { namedCustomerId = UUID.fromString(req.get("customerId").toString()); } catch (IllegalArgumentException ignored) {}
         }
+        AuthUser me = CurrentUser.get().orElse(null);
+        if (!namedCustomer.isEmpty() || namedCustomerId != null) {
+            o.setCustomerName(namedCustomer.isEmpty() ? null : namedCustomer);
+            o.setCustomerId(namedCustomerId);
+        } else if (me != null && me.getUserId() != null) {
+            o.setCustomerId(me.getUserId());
+            o.setCustomerName(callerDisplayName(me));
+        }
+        if (me != null) o.setCenterId(me.getCenterId());
         Object items = req.get("items");
         if (items != null) {
             try { o.setItemsJson(objectMapper.writeValueAsString(items)); }
@@ -148,6 +167,18 @@ public class BookstoreController {
 
         o.setStatus("PENDING");
         return ResponseEntity.ok(orders.save(o));
+    }
+
+    /**
+     * A name for the signed-in user. The token carries an id and an email but no name, so use the
+     * teacher profile's display name when there is one and the account email otherwise.
+     */
+    private String callerDisplayName(AuthUser me) {
+        String name = teachers.findByUserId(me.getUserId())
+                .map(t -> t.getDisplayName())
+                .filter(n -> n != null && !n.isBlank())
+                .orElse(null);
+        return name != null ? name : me.getEmail();
     }
 
     /**

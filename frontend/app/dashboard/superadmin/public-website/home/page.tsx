@@ -64,6 +64,9 @@ export default function HomePageEditor() {
   const [saveMessage, setSaveMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
+  // The homepage video. app/page.tsx reads home_video_url from website-settings and shows the
+  // video section only when it holds a link, so this starts empty — there is no default video.
+  const [homeVideoUrl, setHomeVideoUrl] = useState("");
 
   useEffect(() => {
     fetchContent();
@@ -82,6 +85,7 @@ export default function HomePageEditor() {
       // Save writes every field, so after a failed load it would overwrite the live homepage and
       // gallery with this form's defaults.
       if (!data || !galleryData || !site) setLoadFailed(true);
+      if (typeof site?.home_video_url === "string") setHomeVideoUrl(site.home_video_url);
       if (site?.hero_image || site?.hero_title_en || site?.hero_title_vi || site?.hero_subtitle_en || site?.hero_subtitle_vi) {
         setContent(prev => ({
           ...prev,
@@ -247,6 +251,10 @@ export default function HomePageEditor() {
           hero_subtitle_en: content.hero.subtitleEN,
           hero_subtitle_vi: content.hero.subtitleVI,
           ...(content.hero.backgroundImage ? { hero_image: content.hero.backgroundImage } : {}),
+          // Sent even when empty: clearing the field is how the video is taken off the homepage.
+          // (Save is disabled when the current value could not be loaded, so this never blanks a
+          // link the editor has not seen.)
+          home_video_url: homeVideoUrl.trim(),
         }),
       });
       setSaveMessage("✅ Changes saved successfully!");
@@ -574,6 +582,23 @@ export default function HomePageEditor() {
                     )}
                   </div>
                 </div>
+              </div>
+
+              {/* Homepage video */}
+              <div className="border-t pt-6">
+                <h3 className="font-bold text-gray-900 mb-2">🎬 Homepage Video</h3>
+                <p className="text-sm text-gray-600 mb-3">
+                  Paste a YouTube, Vimeo or .mp4 link to show the video section on the homepage.
+                  Leave it empty and the homepage shows no video section.
+                </p>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Video URL</label>
+                <input
+                  type="url"
+                  value={homeVideoUrl}
+                  onChange={(e) => setHomeVideoUrl(e.target.value)}
+                  className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+                  placeholder="https://www.youtube.com/watch?v=…"
+                />
               </div>
             </div>
           )}

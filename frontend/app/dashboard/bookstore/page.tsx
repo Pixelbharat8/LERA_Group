@@ -10,7 +10,7 @@ interface Product {
   name: string;
   nameVi?: string;
   description?: string;
-  category: string;
+  category?: string | null;
   price: number;
   discountPrice?: number;
   image?: string;
@@ -42,10 +42,8 @@ export default function BookstorePage() {
     title: isVietnamese ? "Cửa Hàng" : "Bookstore",
     search: isVietnamese ? "Tìm kiếm sản phẩm..." : "Search products...",
     all: isVietnamese ? "Tất cả" : "All",
-    textbooks: isVietnamese ? "Sách giáo khoa" : "Textbooks",
-    workbooks: isVietnamese ? "Sách bài tập" : "Workbooks",
-    stationery: isVietnamese ? "Văn phòng phẩm" : "Stationery",
-    uniform: isVietnamese ? "Đồng phục" : "Uniform",
+    uncategorised: isVietnamese ? "Chưa phân loại" : "Uncategorised",
+    noProducts: isVietnamese ? "Không có sản phẩm nào." : "No products to show.",
     addToCart: isVietnamese ? "Thêm vào giỏ" : "Add to Cart",
     cart: isVietnamese ? "Giỏ hàng" : "Cart",
     checkout: isVietnamese ? "Thanh toán" : "Checkout",
@@ -57,13 +55,29 @@ export default function BookstorePage() {
     continueShopping: isVietnamese ? "Tiếp tục mua sắm" : "Continue Shopping",
   };
 
+  // Category is free text typed by whoever adds the product ("Course Books", "Stationery", …),
+  // so the tabs are built from the categories the catalogue really holds. A fixed list of ids
+  // matched nothing and every tab except "All" was empty.
+  const categoryKey = (c?: string | null) => (c ?? "").trim().toLowerCase();
   const categories = [
     { id: "all", name: t.all },
-    { id: "textbooks", name: t.textbooks },
-    { id: "workbooks", name: t.workbooks },
-    { id: "stationery", name: t.stationery },
-    { id: "uniform", name: t.uniform },
+    ...Array.from(
+      products.reduce((seen, p) => {
+        const key = categoryKey(p.category);
+        if (!seen.has(key)) seen.set(key, (p.category ?? "").trim() || t.uncategorised);
+        return seen;
+      }, new Map<string, string>())
+    )
+      .map(([id, name]) => ({ id: `cat:${id}`, name }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
   ];
+  const categoryIcon = (c?: string | null) => {
+    const key = categoryKey(c);
+    if (key.includes("uniform") || key.includes("đồng phục")) return "👕";
+    if (key.includes("stationery") || key.includes("văn phòng")) return "✏️";
+    if (key.includes("workbook")) return "📖";
+    return "📚";
+  };
 
   useEffect(() => {
     fetchProducts();
@@ -144,8 +158,8 @@ export default function BookstorePage() {
 
   const filteredProducts = products.filter(product => {
     const name = isVietnamese && product.nameVi ? product.nameVi : product.name;
-    const matchesSearch = name.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesCategory = selectedCategory === "all" || product.category === selectedCategory;
+    const matchesSearch = (name ?? "").toLowerCase().includes(searchTerm.toLowerCase());
+    const matchesCategory = selectedCategory === "all" || `cat:${categoryKey(product.category)}` === selectedCategory;
     return matchesSearch && matchesCategory;
   });
 
@@ -210,14 +224,14 @@ export default function BookstorePage() {
         <div className="text-center py-12">
           <div className="animate-spin w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full mx-auto"></div>
         </div>
+      ) : filteredProducts.length === 0 ? (
+        <div className="bg-white rounded-xl shadow-sm p-12 text-center text-gray-500">{t.noProducts}</div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
           {filteredProducts.map(product => (
             <div key={product.id} className="bg-white rounded-xl shadow-sm overflow-hidden hover:shadow-md transition-shadow">
               <div className="h-48 bg-gradient-to-br from-blue-100 to-purple-100 flex items-center justify-center text-6xl">
-                {product.category === "textbooks" ? "📚" : 
-                 product.category === "workbooks" ? "📖" :
-                 product.category === "stationery" ? "✏️" : "👕"}
+                {categoryIcon(product.category)}
               </div>
               <div className="p-4">
                 <h3 className="font-semibold text-gray-900 mb-1 line-clamp-2">

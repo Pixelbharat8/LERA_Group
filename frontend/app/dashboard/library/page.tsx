@@ -24,6 +24,8 @@ interface Book {
 interface BorrowedBook {
   id: string;
   bookTitle: string;
+  // Resolved server-side from the borrowing's studentId; null if that student no longer exists.
+  studentName?: string | null;
   borrowDate: string;
   dueDate: string;
   // BookBorrowing.status is stored uppercase: BORROWED, RETURNED, OVERDUE, LOST.
@@ -34,7 +36,11 @@ export default function LibraryPage() {
   const { language } = useLanguage();
   const isVietnamese = language === "VI";
   const [books, setBooks] = useState<Book[]>([]);
+  // The library's whole loan register (a staff view) …
   const [borrowedBooks, setBorrowedBooks] = useState<BorrowedBook[]>([]);
+  // … and the signed-in person's own loans, which only someone with a student record has.
+  const [myBooks, setMyBooks] = useState<BorrowedBook[]>([]);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
@@ -52,8 +58,13 @@ export default function LibraryPage() {
     return: isVietnamese ? "Trả sách" : "Return",
     overdue: isVietnamese ? "Quá hạn" : "Overdue",
     totalBooks: isVietnamese ? "Tổng sách" : "Total Books",
-    borrowedCount: isVietnamese ? "Đang mượn" : "Currently Borrowed",
+    allLoans: isVietnamese ? "Sách đang cho mượn (tất cả người mượn)" : "Books on loan (all borrowers)",
+    borrower: isVietnamese ? "Người mượn" : "Borrower",
+    unknownBorrower: isVietnamese ? "Không rõ người mượn" : "Borrower not recorded",
+    borrowedCount: isVietnamese ? "Đang cho mượn" : "On Loan",
     overdueCount: isVietnamese ? "Quá hạn" : "Overdue",
+    noBooks: isVietnamese ? "Không có sách nào." : "No books to show.",
+    loadFailed: isVietnamese ? "Không tải được dữ liệu thư viện." : "Library data could not be loaded.",
   };
 
   useEffect(() => {
@@ -62,17 +73,24 @@ export default function LibraryPage() {
 
   const fetchData = async () => {
     try {
-      const [booksData, borrowedData] = await Promise.all([
+      // Without a filter /borrowed is every borrower's loans. That list used to be shown under
+      // "My Books"; it is the loan register and is labelled as such. ?mine=true is the caller's own.
+      const [booksData, borrowedData, mineData] = await Promise.all([
         apiFetch("/api/library/books"),
         apiFetch("/api/library/borrowed"),
+        apiFetch("/api/library/borrowed?mine=true").catch(() => []),
       ]);
       setBooks(Array.isArray(booksData) ? booksData : []);
       setBorrowedBooks(Array.isArray(borrowedData) ? borrowedData : []);
+      setMyBooks(Array.isArray(mineData) ? mineData : []);
+      setLoadFailed(false);
     } catch (error) {
       // Don't fabricate a catalog on failure — show the real (empty) state.
       console.error("Failed to load library data:", error);
       setBooks([]);
       setBorrowedBooks([]);
+      setMyBooks([]);
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -91,7 +109,32 @@ export default function LibraryPage() {
   });
 
   const isOverdue = (b: BorrowedBook) => String(b.status).toUpperCase() === "OVERDUE";
-  const overdueCount = borrowedBooks.filter(isOverdue).length;
+  // A returned book is no longer on loan; the register keeps the row.
+  const isOut = (b: BorrowedBook) => String(b.status).toUpperCase() !== "RETURNED";
+  const onLoan = borrowedBooks.filter(isOut);
+  const myOnLoan = myBooks.filter(isOut);
+  const overdueCount = onLoan.filter(isOverdue).length;
+
+  const loanRow = (book: BorrowedBook, showBorrower: boolean) => (
+    <div key={book.id} className={`flex items-center justify-between p-4 rounded-lg ${isOverdue(book) ? 'bg-red-50 border border-red-200' : 'bg-gray-50'}`}>
+      <div className="flex items-center gap-4">
+        <span className="text-2xl">📖</span>
+        <div>
+          <p className="font-medium text-gray-900">{book.bookTitle || "Untitled"}</p>
+          {showBorrower && (
+            <p className="text-sm text-gray-600">{t.borrower}: {book.studentName || t.unknownBorrower}</p>
+          )}
+          <p className="text-sm text-gray-500">{t.dueDate}: {book.dueDate ? new Date(book.dueDate).toLocaleDateString() : "—"}</p>
+        </div>
+      </div>
+      <div className="flex items-center gap-3">
+        {isOverdue(book) && (
+          <span className="px-3 py-1 bg-red-100 text-red-700 text-sm rounded-full">{t.overdue}</span>
+        )}
+        <button disabled title="Coming soon" className="px-4 py-2 bg-gray-200 text-gray-400 rounded-lg cursor-not-allowed">{t.return}</button>
+      </div>
+    </div>
+  );
 
   return (
     <div className="min-h-screen bg-gray-50 p-6">
@@ -121,7 +164,7 @@ export default function LibraryPage() {
             <div className="w-12 h-12 bg-green-100 rounded-lg flex items-center justify-center text-2xl">📖</div>
             <div>
               <p className="text-sm text-gray-500">{t.borrowedCount}</p>
-              <p className="text-2xl font-bold text-gray-900">{borrowedBooks.length}</p>
+              <p className="text-2xl font-bold text-gray-900">{onLoan.length}</p>
             </div>
           </div>
         </div>
@@ -136,29 +179,23 @@ export default function LibraryPage() {
         </div>
       </div>
 
-      {/* My Borrowed Books */}
-      {borrowedBooks.length > 0 && (
+      {loadFailed && (
+        <div role="alert" className="mb-6 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{t.loadFailed}</div>
+      )}
+
+      {/* The signed-in person's own loans — only someone with a student record has any. */}
+      {myOnLoan.length > 0 && (
         <div className="bg-white rounded-xl shadow-sm p-6 mb-6">
           <h2 className="text-xl font-bold text-gray-900 mb-4">{t.myBooks}</h2>
-          <div className="space-y-3">
-            {borrowedBooks.map(book => (
-              <div key={book.id} className={`flex items-center justify-between p-4 rounded-lg ${isOverdue(book) ? 'bg-red-50 border border-red-200' : 'bg-gray-50'}`}>
-                <div className="flex items-center gap-4">
-                  <span className="text-2xl">📖</span>
-                  <div>
-                    <p className="font-medium text-gray-900">{book.bookTitle || "Untitled"}</p>
-                    <p className="text-sm text-gray-500">{t.dueDate}: {book.dueDate ? new Date(book.dueDate).toLocaleDateString() : "—"}</p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-3">
-                  {isOverdue(book) && (
-                    <span className="px-3 py-1 bg-red-100 text-red-700 text-sm rounded-full">{t.overdue}</span>
-                  )}
-                  <button disabled title="Coming soon" className="px-4 py-2 bg-gray-200 text-gray-400 rounded-lg cursor-not-allowed">{t.return}</button>
-                </div>
-              </div>
-            ))}
-          </div>
+          <div className="space-y-3">{myOnLoan.map(book => loanRow(book, false))}</div>
+        </div>
+      )}
+
+      {/* The loan register: every borrower's books, named. */}
+      {onLoan.length > 0 && (
+        <div className="bg-white rounded-xl shadow-sm p-6 mb-6">
+          <h2 className="text-xl font-bold text-gray-900 mb-4">{t.allLoans}</h2>
+          <div className="space-y-3">{onLoan.map(book => loanRow(book, true))}</div>
         </div>
       )}
 
@@ -195,6 +232,8 @@ export default function LibraryPage() {
           <div className="text-center py-12">
             <div className="animate-spin w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full mx-auto"></div>
           </div>
+        ) : filteredBooks.length === 0 ? (
+          <div className="text-center py-8 text-gray-500">{t.noBooks}</div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredBooks.map(book => (

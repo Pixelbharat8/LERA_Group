@@ -8,7 +8,8 @@ import { apiFetch } from "../../../lib/api";
 interface Room {
   id: string;
   roomNumber: string;
-  type: "single" | "double" | "quad";
+  // Stored as the admin room form writes it: "Single" / "Double" / "Triple" / "Dormitory".
+  type?: string | null;
   floor: number;
   capacity: number;
   occupied: number;
@@ -43,6 +44,7 @@ export default function HostelPage() {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [myRegistration, setMyRegistration] = useState<HostelRegistration | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [selectedType, setSelectedType] = useState("all");
 
   const t = {
@@ -59,16 +61,34 @@ export default function HostelPage() {
     book: isVietnamese ? "Đặt phòng" : "Book",
     single: isVietnamese ? "Đơn" : "Single",
     double: isVietnamese ? "Đôi" : "Double",
-    quad: isVietnamese ? "4 người" : "Quad",
+    triple: isVietnamese ? "Ba" : "Triple",
+    dormitory: isVietnamese ? "Phòng tập thể" : "Dormitory",
     all: isVietnamese ? "Tất cả" : "All",
     active: isVietnamese ? "Đang ở" : "Active",
     pending: isVietnamese ? "Đang chờ" : "Pending",
     roommates: isVietnamese ? "Bạn cùng phòng" : "Roommates",
-    noRegistration: isVietnamese ? "Chưa đăng ký ký túc xá" : "No hostel registration",
+    noRooms: isVietnamese ? "Không có phòng nào." : "No rooms to show.",
+    loadFailed: isVietnamese ? "Không tải được dữ liệu ký túc xá." : "Hostel data could not be loaded.",
     rules: isVietnamese ? "Nội quy ký túc xá" : "Hostel Rules",
   };
 
-  const roomTypes = { single: t.single, double: t.double, quad: t.quad };
+  // Room types as the admin room form saves them (Single / Double / Triple / Dormitory). The page
+  // used to test for lowercase single/double/quad, which matched nothing: every type cell was
+  // blank and every tab but "All" was empty. Compare case-insensitively, and show a type this
+  // list does not know as it is stored rather than as a blank.
+  const roomTypes: Record<string, string> = {
+    single: t.single,
+    double: t.double,
+    triple: t.triple,
+    dormitory: t.dormitory,
+  };
+  const typeKey = (type?: string | null) => (type ?? "").trim().toLowerCase();
+  const typeLabel = (type?: string | null) => roomTypes[typeKey(type)] ?? ((type ?? "").trim() || "—");
+  // Tabs: the known types in their natural order, then anything else the data really contains.
+  const typeTabs = [
+    ...Object.keys(roomTypes),
+    ...Array.from(new Set(rooms.map(r => typeKey(r.type)))).filter(k => k && !(k in roomTypes)).sort(),
+  ];
 
   useEffect(() => {
     fetchData();
@@ -76,17 +96,21 @@ export default function HostelPage() {
 
   const fetchData = async () => {
     try {
+      // The caller's own registration, resolved server-side from their sign-in. Staff and
+      // administrators have no student record, so this is empty for them and the panel is hidden.
       const [roomsData, regData] = await Promise.all([
         apiFetch("/api/hostel/rooms"),
-        apiFetch("/api/hostel/my-registration"),
+        apiFetch("/api/hostel/my-registration").catch(() => null),
       ]);
       setRooms(Array.isArray(roomsData) ? roomsData : []);
-      setMyRegistration(regData);
+      setMyRegistration(regData && typeof regData === "object" && regData.id ? regData : null);
+      setLoadFailed(false);
     } catch (error) {
       // Don't fabricate rooms/registration on failure — show the real (empty) state.
       console.error("Failed to load hostel data:", error);
       setRooms([]);
       setMyRegistration(null);
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -125,7 +149,7 @@ export default function HostelPage() {
     return t.pending;
   };
 
-  const filteredRooms = selectedType === "all" ? rooms : rooms.filter(r => r.type === selectedType);
+  const filteredRooms = selectedType === "all" ? rooms : rooms.filter(r => typeKey(r.type) === selectedType);
 
   return (
     <div className="min-h-screen bg-gray-50 p-6">
@@ -140,16 +164,18 @@ export default function HostelPage() {
       </div>
 
       {/* My Room */}
+      {/* Only for someone who has a hostel registration of their own. Staff and administrators
+          have none, and an always-empty "My Room" box told them nothing. */}
+      {myRegistration && (
       <div className="bg-white rounded-xl shadow-sm p-6 mb-6">
         <h2 className="text-xl font-bold text-gray-900 mb-4">{t.myRoom}</h2>
-        {myRegistration ? (
           <div className="bg-gradient-to-r from-green-50 to-blue-50 rounded-xl p-6">
             <div className="flex items-start justify-between">
               <div className="space-y-4">
                 <div className="flex items-center gap-4">
                   <div className="w-16 h-16 bg-blue-100 rounded-xl flex items-center justify-center text-3xl">🏠</div>
                   <div>
-                    <h3 className="font-bold text-2xl text-gray-900">{t.roomNumber} {myRegistration.roomNumber}</h3>
+                    <h3 className="font-bold text-2xl text-gray-900">{t.roomNumber} {myRegistration.roomNumber ?? "—"}</h3>
                     <span className={`inline-block px-3 py-1 rounded-full text-sm ${statusBadge(myRegistration.status)}`}>
                       {statusLabel(myRegistration.status)}
                     </span>
@@ -158,7 +184,7 @@ export default function HostelPage() {
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <p className="text-sm text-gray-500">{t.type}</p>
-                    <p className="font-medium text-gray-900">{roomTypes[myRegistration.roomType as keyof typeof roomTypes]}</p>
+                    <p className="font-medium text-gray-900">{typeLabel(myRegistration.roomType)}</p>
                   </div>
                   <div>
                     <p className="text-sm text-gray-500">{t.checkIn}</p>
@@ -182,26 +208,21 @@ export default function HostelPage() {
               </div>
             </div>
           </div>
-        ) : (
-          <div className="text-center py-8 text-gray-500">
-            <span className="text-4xl block mb-2">🏨</span>
-            {t.noRegistration}
-          </div>
-        )}
       </div>
+      )}
 
       {/* Available Rooms */}
       <div className="bg-white rounded-xl shadow-sm p-6 mb-6">
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-xl font-bold text-gray-900">{t.availableRooms}</h2>
-          <div className="flex gap-2">
-            {["all", "single", "double", "quad"].map(type => (
+          <div className="flex gap-2 flex-wrap">
+            {["all", ...typeTabs].map(type => (
               <button
                 key={type}
                 onClick={() => setSelectedType(type)}
                 className={`px-4 py-2 rounded-lg font-medium ${selectedType === type ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-700'}`}
               >
-                {type === "all" ? t.all : roomTypes[type as keyof typeof roomTypes]}
+                {type === "all" ? t.all : typeLabel(type)}
               </button>
             ))}
           </div>
@@ -211,6 +232,10 @@ export default function HostelPage() {
           <div className="text-center py-12">
             <div className="animate-spin w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full mx-auto"></div>
           </div>
+        ) : loadFailed ? (
+          <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{t.loadFailed}</div>
+        ) : filteredRooms.length === 0 ? (
+          <div className="text-center py-8 text-gray-500">{t.noRooms}</div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredRooms.map(room => (
@@ -224,7 +249,7 @@ export default function HostelPage() {
                 <div className="space-y-2 text-sm">
                   <div className="flex justify-between">
                     <span className="text-gray-500">{t.type}</span>
-                    <span className="font-medium">{roomTypes[room.type]}</span>
+                    <span className="font-medium">{typeLabel(room.type)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-gray-500">{t.floor}</span>
