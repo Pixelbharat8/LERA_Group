@@ -75,7 +75,7 @@ export default function ChairmanMarketingPage() {
           platform: platformIcons[p.platform?.toLowerCase()] || "📱",
           title: p.content?.substring(0, 40) + (p.content?.length > 40 ? "..." : "") || "Post published",
           time: p.publishedAt ? new Date(p.publishedAt).toLocaleDateString() : "Recently",
-          status: p.status === "PUBLISHED" ? "success" : p.status === "SCHEDULED" ? "info" : "warning",
+          status: String(p.status || "").toUpperCase() === "PUBLISHED" ? "success" : String(p.status || "").toUpperCase() === "SCHEDULED" ? "info" : "warning",
         })));
       }
     } catch (e) {

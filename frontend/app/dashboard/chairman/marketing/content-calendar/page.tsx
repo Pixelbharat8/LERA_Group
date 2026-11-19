@@ -111,7 +111,16 @@ export default function ContentCalendarPage() {
     setNewPost({ title: "", content: "", platform: ["facebook"], mediaUrl: "", mediaType: "image", scheduledAt: "", status: "DRAFT" });
   };
 
-  const handleCreatePost = async () => {
+  const handleCreatePost = async (statusOverride?: "DRAFT" | "SCHEDULED") => {
+    // The button decides the status; reading it back from state would send the previous value.
+    // A post that is already live keeps its status: sending "scheduled" for it would have the
+    // scheduler post it to the channels a second time, and "draft" would un-publish the record.
+    const editingLivePost = !!editingId && String(newPost.status).toUpperCase() === "PUBLISHED";
+    const chosenStatus = editingLivePost ? undefined : statusOverride || newPost.status;
+    if (chosenStatus === "SCHEDULED" && !newPost.scheduledAt) {
+      alert("Choose a date and time before scheduling this post.");
+      return;
+    }
     try {
       const postData = {
         title: newPost.title,
@@ -120,7 +129,7 @@ export default function ContentCalendarPage() {
         mediaUrls: newPost.mediaUrl ? [newPost.mediaUrl] : [],
         contentType: newPost.mediaType,
         scheduledAt: newPost.scheduledAt,
-        status: newPost.status?.toLowerCase() || "draft",
+        ...(editingLivePost ? {} : { status: chosenStatus?.toLowerCase() || "draft" }),
       };
 
       // Update when editing, create otherwise.
@@ -513,13 +522,13 @@ export default function ContentCalendarPage() {
                 Cancel
               </button>
               <button
-                onClick={() => { setNewPost({ ...newPost, status: "DRAFT" }); handleCreatePost(); }}
+                onClick={() => handleCreatePost("DRAFT")}
                 className="px-4 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700"
               >
                 Save as Draft
               </button>
               <button
-                onClick={() => { setNewPost({ ...newPost, status: "SCHEDULED" }); handleCreatePost(); }}
+                onClick={() => handleCreatePost("SCHEDULED")}
                 className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
               >
                 Schedule Post

@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -37,18 +38,30 @@ public class PostSchedulerService {
             try {
                 log.info("Publishing scheduled post: {}", post.getId());
 
-                // Publish to each platform
-                socialMediaPublisher.publishPost(post);
-                
-                post.setStatus("published");
-                post.setPublishedAt(LocalDateTime.now());
-                socialMediaPostRepository.save(post);
-                
-                log.info("Successfully published post: {}", post.getId());
+                // Publish to each platform. The publisher does NOT throw when a platform is
+                // skipped (not connected, auto-post off, not implemented) — it reports it in the
+                // result map — so the post is only "published" if a platform really accepted it.
+                Map<String, String> results = socialMediaPublisher.publishPost(post, false);
+
+                if (SocialMediaPublisher.anyPosted(results)) {
+                    post.setStatus("published");
+                    post.setPublishedAt(LocalDateTime.now());
+                    // Partial success: keep the reasons for the platforms that did not take it.
+                    post.setPublishError(SocialMediaPublisher.allPosted(results)
+                            ? null : SocialMediaPublisher.summarize(results));
+                    socialMediaPostRepository.save(post);
+                    log.info("Published scheduled post {} -> {}", post.getId(), results);
+                } else {
+                    post.setStatus("failed");
+                    post.setPublishError(SocialMediaPublisher.summarize(results));
+                    socialMediaPostRepository.save(post);
+                    log.warn("Scheduled post {} was not published by any platform -> {}", post.getId(), results);
+                }
             } catch (Exception e) {
                 log.error("Failed to publish post: {}", post.getId(), e);
                 post.setStatus("failed");
-                post.setPublishError(e.getMessage());
+                String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                post.setPublishError(msg.length() > 250 ? msg.substring(0, 250) : msg);
                 socialMediaPostRepository.save(post);
             }
         }

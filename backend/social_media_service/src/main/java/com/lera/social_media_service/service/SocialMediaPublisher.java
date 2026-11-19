@@ -20,9 +20,38 @@ public class SocialMediaPublisher {
     private final TikTokApiClient tikTokApiClient;
     private final YouTubeApiClient youTubeApiClient;
     
-    /** Scheduler entry point — only auto-posts platforms that opted in. */
-    public void publishPost(SocialMediaPost post) {
-        publishPost(post, false);
+    /** Scheduler entry point — only auto-posts platforms that opted in. Same result map as below. */
+    public Map<String, String> publishPost(SocialMediaPost post) {
+        return publishPost(post, false);
+    }
+
+    /**
+     * True only when at least one platform actually accepted the post. A "skipped: ..."
+     * (not connected, auto-post off, not implemented) or "error: ..." entry is NOT a publish —
+     * callers must not mark a post published unless this returns true.
+     */
+    public static boolean anyPosted(Map<String, String> results) {
+        return results != null && results.values().stream().anyMatch(v -> v != null && v.startsWith("posted"));
+    }
+
+    /** True when every targeted platform accepted the post. */
+    public static boolean allPosted(Map<String, String> results) {
+        return results != null && !results.isEmpty()
+                && results.values().stream().allMatch(v -> v != null && v.startsWith("posted"));
+    }
+
+    /** True when at least one platform was attempted and failed (as opposed to merely skipped). */
+    public static boolean anyError(Map<String, String> results) {
+        return results != null && results.values().stream().anyMatch(v -> v != null && v.startsWith("error"));
+    }
+
+    /** One-line per-platform summary, bounded to fit publish_error VARCHAR(255). */
+    public static String summarize(Map<String, String> results) {
+        if (results == null || results.isEmpty()) return "no platforms specified";
+        String s = results.entrySet().stream()
+                .map(e -> "_".equals(e.getKey()) ? e.getValue() : e.getKey() + ": " + e.getValue())
+                .collect(java.util.stream.Collectors.joining("; "));
+        return s.length() > 250 ? s.substring(0, 250) : s;
     }
 
     /**

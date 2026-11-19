@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
+import Cookies from "js-cookie";
 import { apiFetch } from "@/lib/api";
 
 interface SocialPlatform {
@@ -18,6 +19,7 @@ interface SocialPlatform {
   pageId?: string;
   followerCount?: number; // live follower count from last sync
   lastSyncAt?: string;
+  growthRate?: number | null; // % follower change vs the previous sync (backend-computed)
 }
 
 interface SocialPixel {
@@ -37,7 +39,33 @@ interface SocialPost {
   scheduledAt?: string;
   publishedAt?: string;
   createdAt?: string;
+  publishError?: string | null;
 }
+
+// What the social_media_service allows (SocialMediaSecurity.assertOrgWideMutate): only these
+// roles may create, schedule, publish or connect. Other roles that can open this screen are
+// read-only there, so the write controls are hidden for them instead of failing on click.
+const WRITE_ROLES = ["SUPER_ADMIN", "SUPERADMIN", "CHAIRMAN", "CEO", "DIRECTOR"];
+
+type Access = "ok" | "denied" | "error";
+
+function readRole(): string {
+  try {
+    const ud = Cookies.get("userData");
+    if (ud) {
+      const u = JSON.parse(ud);
+      const r = String(u.roleName || u.role?.name || u.role || "").toUpperCase();
+      if (r) return r;
+    }
+  } catch {
+    /* fall through */
+  }
+  return String(Cookies.get("actualRole") || "").toUpperCase();
+}
+
+const errStatus = (e: unknown): number | undefined => (e as { status?: number } | null)?.status;
+const errMessage = (e: unknown, fallback: string): string =>
+  e instanceof Error && e.message ? e.message : fallback;
 
 const PLATFORM_OPTIONS = ["Facebook", "Instagram", "TikTok", "YouTube", "LinkedIn", "Zalo"];
 
@@ -58,13 +86,28 @@ export default function SocialMediaManager({ backHref = "/dashboard/chairman/mar
   const [postError, setPostError] = useState("");
   const [postForm, setPostForm] = useState(emptyPost);
 
+  const [postsAccess, setPostsAccess] = useState<Access>("ok");
+  const [platformsAccess, setPlatformsAccess] = useState<Access>("ok");
+  const [postNotice, setPostNotice] = useState<{ kind: "ok" | "warn" | "error"; text: string } | null>(null);
+  const [publishingId, setPublishingId] = useState<string | null>(null);
+
+  // Role is read on the client only (cookie). Until it is known, and when it cannot be
+  // determined at all, the controls stay visible — the backend is still the authority and
+  // its refusal is shown. A known non-writer role gets a read-only screen.
+  const [role, setRole] = useState("");
+  useEffect(() => { setRole(readRole()); }, []);
+  const canWrite = role === "" || WRITE_ROLES.includes(role);
+
   const fetchPosts = async () => {
     setPostsLoading(true);
     try {
       const data = await apiFetch("/api/social-media-posts", {}, { silent: true });
-      setPosts(Array.isArray(data) ? data : (data?.content || []));
-    } catch {
+      setPosts(Array.isArray(data) ? data : Array.isArray(data?.content) ? data.content : []);
+      setPostsAccess("ok");
+    } catch (e) {
+      // A refused or failed read is not "no posts yet" — say which it is.
       setPosts([]);
+      setPostsAccess(errStatus(e) === 403 ? "denied" : "error");
     } finally {
       setPostsLoading(false);
     }
@@ -79,12 +122,62 @@ export default function SocialMediaManager({ backHref = "/dashboard/chairman/mar
     }));
   };
 
-  const createPost = async (status: "draft" | "scheduled" | "published") => {
-    if (!postForm.content.trim()) { setPostError("Write some content first."); return; }
-    if (status === "scheduled" && !postForm.scheduledAt) { setPostError("Pick a date & time to schedule."); return; }
-    setSavingPost(true); setPostError("");
+  // Sends an already-saved post through the real publish path. The backend marks it
+  // "published" only when at least one platform accepted it; anything else comes back as an
+  // error (422 = nothing connected, post left as it was; 502 = a platform refused it).
+  const publishSaved = async (id: string, justCreated: boolean) => {
     try {
-      await apiFetch("/api/social-media-posts", {
+      const res = await apiFetch(`/api/social-media-posts/${id}/publish`, { method: "PUT" }, { silent: true });
+      const st = String(res?.status || "").toLowerCase();
+      const partial = typeof res?.publishError === "string" ? res.publishError.trim() : "";
+      if (st === "published" && !partial) {
+        setPostNotice({ kind: "ok", text: "Published." });
+      } else if (st === "published") {
+        setPostNotice({ kind: "warn", text: `Published to some channels only — ${partial}` });
+      } else {
+        setPostNotice({ kind: "warn", text: `Not published${st ? ` (status: ${st})` : ""}${partial ? ` — ${partial}` : ""}.` });
+      }
+    } catch (e) {
+      const status = errStatus(e);
+      const msg = errMessage(e, "Publishing failed.");
+      if (status === 422) {
+        setPostNotice({
+          kind: "warn",
+          // The backend's reason ends with the per-channel detail in parentheses.
+          text: justCreated
+            ? `Saved as draft — no platform is connected, so nothing was posted.${msg.includes("(") ? ` ${msg.slice(msg.indexOf("("))}` : ""}`
+            : msg,
+        });
+      } else if (status === 403) {
+        setPostNotice({ kind: "error", text: "You don't have permission to publish posts." });
+      } else {
+        setPostNotice({
+          kind: "error",
+          text: justCreated ? `The post was saved but NOT published: ${msg}` : `Not published: ${msg}`,
+        });
+      }
+    }
+  };
+
+  const publishExisting = async (id: string) => {
+    setPublishingId(id); setPostNotice(null);
+    try {
+      await publishSaved(id, false);
+      await fetchPosts();
+    } finally {
+      setPublishingId(null);
+    }
+  };
+
+  const createPost = async (intent: "draft" | "scheduled" | "publish") => {
+    if (!postForm.content.trim()) { setPostError("Write some content first."); return; }
+    if (intent === "scheduled" && !postForm.scheduledAt) { setPostError("Pick a date & time to schedule."); return; }
+    if (intent !== "draft" && postForm.platforms.length === 0) { setPostError("Pick at least one channel."); return; }
+    setSavingPost(true); setPostError(""); setPostNotice(null);
+    try {
+      // "Publish now" saves a draft first, then publishes it. The status is never sent as
+      // "published": only the publish endpoint can set that, after a platform accepts the post.
+      const created = await apiFetch("/api/social-media-posts", {
         method: "POST",
         body: JSON.stringify({
           title: postForm.title || null,
@@ -94,15 +187,31 @@ export default function SocialMediaManager({ backHref = "/dashboard/chairman/mar
           hashtags: postForm.hashtags ? postForm.hashtags.split(/[\s,]+/).filter(Boolean) : [],
           mediaUrl: postForm.mediaUrl || null,
           linkUrl: postForm.linkUrl || null,
-          scheduledAt: status === "scheduled" ? postForm.scheduledAt : null,
-          status,
+          scheduledAt: intent === "scheduled" ? postForm.scheduledAt : null,
+          status: intent === "scheduled" ? "scheduled" : "draft",
         }),
-      });
+      }, { silent: true });
+      // The post now exists, so the form can close whatever happens to the publish step.
       setShowCompose(false);
       setPostForm(emptyPost);
+      if (intent === "publish") {
+        if (created?.id) {
+          await publishSaved(String(created.id), true);
+        } else {
+          setPostNotice({ kind: "warn", text: "Saved as draft, but it could not be published (the server returned no post id). Use Publish on the post below." });
+        }
+      } else if (intent === "scheduled") {
+        setPostNotice({ kind: "ok", text: "Scheduled. It will be marked published only if a connected channel accepts it." });
+      } else {
+        setPostNotice({ kind: "ok", text: "Draft saved." });
+      }
       await fetchPosts();
     } catch (e) {
-      setPostError(e instanceof Error ? e.message : "Could not save this post.");
+      setPostError(
+        errStatus(e) === 403
+          ? "You don't have permission to create posts."
+          : errMessage(e, "Could not save this post.")
+      );
     } finally {
       setSavingPost(false);
     }
@@ -143,63 +252,80 @@ export default function SocialMediaManager({ backHref = "/dashboard/chairman/mar
     fetchSettings();
   }, []);
 
-  const fetchSettings = async () => {
+  // liveOnly: refresh just the connection state after connect/sync/disconnect, without
+  // re-reading the saved links (which would discard edits the user has not saved yet).
+  const fetchSettings = async (opts: { liveOnly?: boolean } = {}) => {
     try {
-      // Fetch the real backend platforms (UUIDs + live connection state) and merge in.
-      const platformsData = await apiFetch("/api/social-platforms", {}, { silent: true }).catch(() => []);
-      if (Array.isArray(platformsData) && platformsData.length > 0) {
-        const updatedPlatforms = platforms.map((p) => {
-          const ap = platformsData.find((x: any) =>
-            (x.platformName as string || "").toLowerCase() === p.id.toLowerCase()
-          );
-          if (ap) {
-            const fc = Number(ap.followerCount) || 0;
-            return {
-              ...p,
-              realId: ap.id as string,
-              url: (ap.pageUrl as string) || p.url,
-              enabled: (ap.isActive as boolean) ?? true,
-              connected: !!ap.isConnected,
-              pageId: (ap.pageId as string) || "",
-              followerCount: fc,
-              lastSyncAt: (ap.lastSyncAt as string) || "",
-              followers: fc >= 1000 ? `${(fc / 1000).toFixed(1)}K` : String(fc),
-            };
-          }
-          return p;
-        });
-        setPlatforms(updatedPlatforms);
+      // Real backend platforms (UUIDs + live connection state).
+      let live: any[] = [];
+      let liveLoaded = false;
+      try {
+        const d = await apiFetch("/api/social-platforms", {}, { silent: true });
+        live = Array.isArray(d) ? d : Array.isArray(d?.content) ? d.content : [];
+        liveLoaded = true;
+        setPlatformsAccess("ok");
+      } catch (e) {
+        setPlatformsAccess(errStatus(e) === 403 ? "denied" : "error");
       }
 
-      // Also try CMS settings for additional config
-      const cmsData = await apiFetch("/api/cms-settings/map/social").catch(() => null);
-      if (cmsData && typeof cmsData === "object") {
-        // Update platforms with CMS data if social-platforms API didn't have data
-        const updatedPlatforms = platforms.map((p) => ({
-          ...p,
-          url: p.url || cmsData[`social_${p.id}_url`] || "",
-          enabled: p.enabled ?? cmsData[`social_${p.id}_enabled`] !== "false",
-        }));
-        setPlatforms(updatedPlatforms);
+      // Saved links / toggles / pixels / sharing defaults (what "Save All Changes" writes).
+      const cmsRaw = opts.liveOnly ? null : await apiFetch("/api/cms-settings/map/social").catch(() => null);
+      const cms: Record<string, string> | null = cmsRaw && typeof cmsRaw === "object" ? cmsRaw : null;
 
-        // Map pixels
-        const updatedPixels = pixels.map((px) => ({
+      // ONE merge, from the current state — two separate setPlatforms(platforms.map(...))
+      // calls used to both start from the initial list, so the second erased the first.
+      setPlatforms((prev) => prev.map((p) => {
+        let next: SocialPlatform = { ...p };
+        const ap = live.find((x: any) =>
+          String(x?.platformName || "").toLowerCase() === p.id.toLowerCase()
+        );
+        if (ap) {
+          const fc = Number(ap.followerCount) || 0;
+          const gr = ap.growthRate == null ? NaN : Number(ap.growthRate);
+          next = {
+            ...next,
+            realId: ap.id as string,
+            connected: !!ap.isConnected,
+            pageId: (ap.pageId as string) || "",
+            followerCount: fc,
+            lastSyncAt: (ap.lastSyncAt as string) || "",
+            followers: fc <= 0 ? "—" : fc >= 1000 ? `${(fc / 1000).toFixed(1)}K` : String(fc),
+            growthRate: Number.isFinite(gr) ? gr : null,
+          };
+          if (!opts.liveOnly) {
+            next.url = (ap.pageUrl as string) || next.url;
+            if (typeof ap.isActive === "boolean") next.enabled = ap.isActive;
+          }
+        } else if (liveLoaded) {
+          next = { ...next, realId: undefined, connected: false };
+        }
+        if (cms) {
+          // The saved values win: this is where Save writes the link and the on/off toggle,
+          // so this is what must be read back.
+          const savedUrl = cms[`social_${p.id}_url`];
+          if (typeof savedUrl === "string" && savedUrl) next.url = savedUrl;
+          const savedEnabled = cms[`social_${p.id}_enabled`];
+          if (savedEnabled === "true" || savedEnabled === "false") next.enabled = savedEnabled === "true";
+        }
+        return next;
+      }));
+
+      if (cms) {
+        setPixels((prev) => prev.map((px) => ({
           ...px,
-          pixelId: cmsData[`pixel_${px.id}`] || "",
-          enabled: !!cmsData[`pixel_${px.id}`],
-        }));
-        setPixels(updatedPixels);
+          pixelId: cms[`pixel_${px.id}`] || "",
+          enabled: !!cms[`pixel_${px.id}`],
+        })));
 
-        // Map sharing defaults
-        setSharingDefaults({
-          ogTitle: cmsData.og_title || sharingDefaults.ogTitle,
-          ogTitleVi: cmsData.og_title_vi || sharingDefaults.ogTitleVi,
-          ogDescription: cmsData.og_description || sharingDefaults.ogDescription,
-          ogDescriptionVi: cmsData.og_description_vi || sharingDefaults.ogDescriptionVi,
-          ogImage: cmsData.og_image || "",
-          twitterCard: cmsData.twitter_card || "summary_large_image",
-          twitterHandle: cmsData.twitter_handle || "",
-        });
+        setSharingDefaults((prev) => ({
+          ogTitle: cms.og_title || prev.ogTitle,
+          ogTitleVi: cms.og_title_vi || prev.ogTitleVi,
+          ogDescription: cms.og_description || prev.ogDescription,
+          ogDescriptionVi: cms.og_description_vi || prev.ogDescriptionVi,
+          ogImage: cms.og_image || "",
+          twitterCard: cms.twitter_card || "summary_large_image",
+          twitterHandle: cms.twitter_handle || "",
+        }));
       }
     } catch (error) {
       console.error("Error fetching social settings:", error);
@@ -272,7 +398,7 @@ export default function SocialMediaManager({ backHref = "/dashboard/chairman/mar
         body: JSON.stringify({ pageId: connectForm.pageId.trim(), accessToken: connectForm.token.trim() }),
       });
       setConnectForm(null);
-      await fetchSettings();
+      await fetchSettings({ liveOnly: true });
       alert(`${p.name} connected. Click “Sync now” to pull live data.`);
     } catch (e: any) {
       alert(e?.message || "Could not connect.");
@@ -285,7 +411,7 @@ export default function SocialMediaManager({ backHref = "/dashboard/chairman/mar
     setSyncing(p.id);
     try {
       await apiFetch(`/api/social-platforms/${p.realId}/sync`, { method: "PUT" });
-      await fetchSettings();
+      await fetchSettings({ liveOnly: true });
       alert(`${p.name} synced from the provider.`);
     } catch (e: any) {
       // Surfaces the backend's honest message, e.g. "Connect facebook first…".
@@ -299,11 +425,29 @@ export default function SocialMediaManager({ backHref = "/dashboard/chairman/mar
     if (!p.realId) return;
     try {
       await apiFetch(`/api/social-platforms/${p.realId}/disconnect`, { method: "PUT" });
-      await fetchSettings();
+      await fetchSettings({ liveOnly: true });
     } catch (e: any) {
       alert(e?.message || "Could not disconnect.");
     }
   };
+
+  // Real follower change across the channels that have one recorded: each platform's
+  // growthRate is the % change vs its previous sync, so the previous total is recoverable.
+  // null (shown as "—") until at least one channel has been synced twice.
+  const followerGrowth: number | null = (() => {
+    if (platformsAccess !== "ok") return null;
+    let now = 0;
+    let before = 0;
+    platforms.forEach((p) => {
+      const g = p.growthRate;
+      const fc = p.followerCount || 0;
+      if (fc > 0 && typeof g === "number" && g !== 0 && g > -100) {
+        now += fc;
+        before += fc / (1 + g / 100);
+      }
+    });
+    return before > 0 ? ((now - before) / before) * 100 : null;
+  })();
 
   if (isLoading) {
     return (
@@ -368,6 +512,22 @@ export default function SocialMediaManager({ backHref = "/dashboard/chairman/mar
         {/* Social Platforms Tab */}
         {activeTab === "platforms" && (
           <div className="space-y-4">
+            {platformsAccess === "denied" && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                🔒 Your role does not have access to the live channel connections, so connection status and follower
+                counts are not shown here. Ask the Chairman if you need this.
+              </div>
+            )}
+            {platformsAccess === "error" && (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+                Could not load the live channel connections. Connection status and follower counts are not shown.
+              </div>
+            )}
+            {platformsAccess === "ok" && !canWrite && (
+              <div className="rounded-xl border border-gray-200 bg-gray-50 p-4 text-sm text-gray-700">
+                👁️ Read-only: your role can see which channels are connected but cannot connect, sync or disconnect them.
+              </div>
+            )}
             <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
               <div className="p-4 border-b border-gray-100 bg-gray-50">
                 <h2 className="font-bold text-gray-900">Social Media Profiles</h2>
@@ -417,14 +577,21 @@ export default function SocialMediaManager({ backHref = "/dashboard/chairman/mar
                       {/* Live connection — Facebook/Instagram pull real follower data via the Graph API */}
                       <div className="mt-3 border-t border-gray-100 pt-3">
                         <div className="flex items-center flex-wrap gap-2">
-                          {platform.connected ? (
+                          {platformsAccess !== "ok" ? (
+                            <span className="text-xs bg-amber-100 text-amber-800 px-2 py-1 rounded-full">Connection status unavailable</span>
+                          ) : platform.connected ? (
                             <span className="text-xs bg-green-100 text-green-700 px-2 py-1 rounded-full">
                               ● Connected{platform.lastSyncAt ? ` · synced ${new Date(platform.lastSyncAt).toLocaleDateString()}` : ""}
                             </span>
                           ) : (
                             <span className="text-xs bg-gray-100 text-gray-500 px-2 py-1 rounded-full">○ Not connected</span>
                           )}
-                          {(platform.id === "facebook" || platform.id === "instagram") ? (
+                          {platformsAccess === "ok" && typeof platform.growthRate === "number" && platform.growthRate !== 0 && (
+                            <span className="text-xs bg-gray-100 text-gray-600 px-2 py-1 rounded-full">
+                              {platform.growthRate > 0 ? "+" : ""}{platform.growthRate.toFixed(1)}% since previous sync
+                            </span>
+                          )}
+                          {!canWrite || platformsAccess !== "ok" ? null : (platform.id === "facebook" || platform.id === "instagram") ? (
                             <>
                               <button
                                 onClick={() => handleSync(platform)}
@@ -449,7 +616,7 @@ export default function SocialMediaManager({ backHref = "/dashboard/chairman/mar
                             <span className="text-xs text-gray-400">Live sync available for Facebook &amp; Instagram</span>
                           )}
                         </div>
-                        {connectForm?.id === platform.id && (
+                        {canWrite && connectForm?.id === platform.id && (
                           <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
                             <input
                               value={connectForm.pageId}
@@ -496,13 +663,13 @@ export default function SocialMediaManager({ backHref = "/dashboard/chairman/mar
               <div className="bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl p-4 text-white">
                 <div className="text-3xl mb-1">📊</div>
                 <div className="text-2xl font-bold">
-                  {(() => { const t = platforms.reduce((s, p) => s + (p.followerCount || 0), 0); return t >= 1000 ? `${(t / 1000).toFixed(1)}K` : String(t); })()}
+                  {platformsAccess !== "ok" ? "—" : (() => { const t = platforms.reduce((s, p) => s + (p.followerCount || 0), 0); return t >= 1000 ? `${(t / 1000).toFixed(1)}K` : String(t); })()}
                 </div>
                 <div className="text-blue-100 text-sm">Total Followers</div>
               </div>
               <div className="bg-gradient-to-br from-green-500 to-green-600 rounded-xl p-4 text-white">
                 <div className="text-3xl mb-1">🔗</div>
-                <div className="text-2xl font-bold">{platforms.filter((p) => p.connected).length}</div>
+                <div className="text-2xl font-bold">{platformsAccess !== "ok" ? "—" : platforms.filter((p) => p.connected).length}</div>
                 <div className="text-green-100 text-sm">Connected (live)</div>
               </div>
               <div className="bg-gradient-to-br from-purple-500 to-purple-600 rounded-xl p-4 text-white">
@@ -512,8 +679,12 @@ export default function SocialMediaManager({ backHref = "/dashboard/chairman/mar
               </div>
               <div className="bg-gradient-to-br from-orange-500 to-orange-600 rounded-xl p-4 text-white">
                 <div className="text-3xl mb-1">📈</div>
-                <div className="text-2xl font-bold">+12%</div>
-                <div className="text-orange-100 text-sm">Growth This Month</div>
+                <div className="text-2xl font-bold">
+                  {followerGrowth === null ? "—" : `${followerGrowth > 0 ? "+" : ""}${followerGrowth.toFixed(1)}%`}
+                </div>
+                <div className="text-orange-100 text-sm">
+                  {followerGrowth === null ? "Follower growth — not recorded yet" : "Followers vs previous sync"}
+                </div>
               </div>
             </div>
           </div>
@@ -724,15 +895,38 @@ export default function SocialMediaManager({ backHref = "/dashboard/chairman/mar
                 <h2 className="text-lg font-bold text-gray-900">Company posts</h2>
                 <p className="text-sm text-gray-500">Compose, schedule and track posts across your channels.</p>
               </div>
-              <button
-                onClick={() => { setPostError(""); setShowCompose((s) => !s); }}
-                className="px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-lg hover:bg-blue-700"
-              >
-                {showCompose ? "Close" : "✏️ Compose a post"}
-              </button>
+              {canWrite && postsAccess !== "denied" && (
+                <button
+                  onClick={() => { setPostError(""); setShowCompose((s) => !s); }}
+                  className="px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-lg hover:bg-blue-700"
+                >
+                  {showCompose ? "Close" : "✏️ Compose a post"}
+                </button>
+              )}
             </div>
 
-            {showCompose && (
+            {!canWrite && postsAccess === "ok" && (
+              <div className="rounded-xl border border-gray-200 bg-gray-50 p-4 text-sm text-gray-700">
+                👁️ Read-only: you can see company posts, but your role doesn&apos;t have permission to create,
+                schedule or publish them. Posting is limited to the Chairman, CEO, Director and Super Admin.
+              </div>
+            )}
+
+            {postNotice && (
+              <div
+                role="status"
+                className={`rounded-xl border p-4 text-sm flex items-start justify-between gap-3 ${
+                  postNotice.kind === "ok" ? "border-green-200 bg-green-50 text-green-800" :
+                  postNotice.kind === "warn" ? "border-amber-200 bg-amber-50 text-amber-900" :
+                  "border-red-200 bg-red-50 text-red-800"
+                }`}
+              >
+                <span>{postNotice.text}</span>
+                <button onClick={() => setPostNotice(null)} className="text-xs underline flex-shrink-0">Dismiss</button>
+              </div>
+            )}
+
+            {canWrite && showCompose && (
               <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm space-y-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Title (optional)</label>
@@ -840,8 +1034,8 @@ export default function SocialMediaManager({ backHref = "/dashboard/chairman/mar
                   <button onClick={() => createPost("scheduled")} disabled={savingPost} className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50">
                     Schedule
                   </button>
-                  <button onClick={() => createPost("published")} disabled={savingPost} className="px-4 py-2 bg-green-600 text-white rounded-lg text-sm font-semibold hover:bg-green-700 disabled:opacity-50">
-                    {savingPost ? "Saving…" : "Publish now"}
+                  <button onClick={() => createPost("publish")} disabled={savingPost} className="px-4 py-2 bg-green-600 text-white rounded-lg text-sm font-semibold hover:bg-green-700 disabled:opacity-50">
+                    {savingPost ? "Working…" : "Publish now"}
                   </button>
                 </div>
               </div>
@@ -850,9 +1044,25 @@ export default function SocialMediaManager({ backHref = "/dashboard/chairman/mar
             {/* Posts list */}
             {postsLoading ? (
               <div className="text-center py-10 text-gray-400">Loading posts…</div>
+            ) : postsAccess === "denied" ? (
+              <div className="text-center py-10 px-4 text-amber-900 border border-amber-200 bg-amber-50 rounded-2xl">
+                <div className="text-3xl mb-2">🔒</div>
+                <p className="font-semibold">Your role doesn&apos;t have access to company posts.</p>
+                <p className="text-sm mt-1">
+                  You can open this screen, but the posts service refused the request, so nothing can be shown
+                  or posted from here. Ask the Chairman if you need this.
+                </p>
+              </div>
+            ) : postsAccess === "error" ? (
+              <div className="text-center py-10 px-4 text-red-800 border border-red-200 bg-red-50 rounded-2xl">
+                <p className="font-semibold">Could not load posts.</p>
+                <button onClick={() => fetchPosts()} className="text-sm underline mt-1">Try again</button>
+              </div>
             ) : posts.length === 0 ? (
               <div className="text-center py-10 text-gray-500 border border-dashed border-gray-200 rounded-2xl">
-                No posts yet — click <b>Compose a post</b> to create your first one.
+                {canWrite
+                  ? <>No posts yet — click <b>Compose a post</b> to create your first one.</>
+                  : <>No posts yet.</>}
               </div>
             ) : (
               <div className="space-y-3">
@@ -863,7 +1073,10 @@ export default function SocialMediaManager({ backHref = "/dashboard/chairman/mar
                     s === "scheduled" ? "bg-blue-100 text-blue-800" :
                     s === "pending_approval" ? "bg-amber-100 text-amber-800" :
                     s === "failed" ? "bg-red-100 text-red-800" :
+                    s === "publishing" ? "bg-amber-100 text-amber-800" :
                     "bg-gray-100 text-gray-700";
+                  const reason = typeof post.publishError === "string" ? post.publishError.trim() : "";
+                  const canPublish = canWrite && (s === "draft" || s === "failed" || s === "scheduled");
                   const when = post.publishedAt || post.scheduledAt || post.createdAt;
                   return (
                     <div key={post.id} className="bg-white border border-gray-200 rounded-xl p-4">
@@ -877,10 +1090,25 @@ export default function SocialMediaManager({ backHref = "/dashboard/chairman/mar
                             ))}
                             {post.contentType && <span className="px-2 py-0.5 text-xs rounded-full bg-purple-50 text-purple-600">{post.contentType}</span>}
                           </div>
+                          {reason && (
+                            <p className={`text-xs mt-2 ${s === "failed" ? "text-red-700" : "text-amber-700"}`}>
+                              {s === "failed" ? "Not published — " : s === "published" ? "Not sent to every channel — " : "Last publish attempt — "}
+                              {reason}
+                            </p>
+                          )}
                         </div>
                         <div className="text-right flex-shrink-0">
                           <span className={`px-2 py-1 text-xs rounded-full ${badge}`}>{s.replace("_", " ")}</span>
                           {when && <p className="text-xs text-gray-400 mt-1">{new Date(when).toLocaleString()}</p>}
+                          {canPublish && (
+                            <button
+                              onClick={() => publishExisting(post.id)}
+                              disabled={publishingId !== null}
+                              className="mt-2 px-3 py-1 text-xs rounded-lg border border-green-300 text-green-700 hover:bg-green-50 disabled:opacity-50"
+                            >
+                              {publishingId === post.id ? "Publishing…" : s === "failed" ? "Retry publish" : "Publish now"}
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>

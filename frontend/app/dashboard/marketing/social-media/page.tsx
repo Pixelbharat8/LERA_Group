@@ -8,7 +8,10 @@ import SocialMediaManager from "@/components/marketing/SocialMediaManager";
 // Delegated social-media control. Reachable by any user the Chairman grants the
 // "Social Media" feature in Feature Management (permission `socialMedia`), plus the
 // high-level roles that always have full access. Renders the same control the
-// Chairman uses. Backend access is already permitted for STAFF/CENTER_MANAGER.
+// Chairman uses. NOTE the backend is narrower than this gate: social_media_service lets
+// SUPER_ADMIN/CHAIRMAN/CEO/DIRECTOR/CENTER_MANAGER/STAFF read, and only
+// SUPER_ADMIN/CHAIRMAN/CEO/DIRECTOR write. SocialMediaManager shows a read-only or
+// "no access" state for everyone else rather than an empty list.
 const HIGH_LEVEL = ["CHAIRMAN", "CEO", "SUPER_ADMIN", "SUPERADMIN", "ADMIN", "DIRECTOR"];
 
 export default function MarketingSocialMediaPage() {

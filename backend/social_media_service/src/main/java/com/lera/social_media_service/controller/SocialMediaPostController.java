@@ -119,20 +119,51 @@ public class SocialMediaPostController {
         return ResponseEntity.ok(socialMediaPostRepository.findByScheduledAtBetween(startDate, endDate));
     }
 
+    /** Statuses a client may set directly. publishing / published / failed are owned by the
+     *  publish path (PUT /{id}/publish and the scheduler) and reflect what a platform did. */
+    private static final java.util.Set<String> CLIENT_STATUSES =
+            java.util.Set.of("draft", "scheduled", "pending_approval");
+
+    /** Normalises a client-supplied status, rejecting the publish-owned ones. */
+    private static String clientStatus(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String s = raw.trim().toLowerCase();
+        if (!CLIENT_STATUSES.contains(s)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "A post cannot be saved as \"" + s + "\". Save it as a draft or schedule it, "
+                            + "then use Publish — it is marked published only when a platform accepts it.");
+        }
+        return s;
+    }
+
     @PostMapping
     public ResponseEntity<SocialMediaPost> createPost(
             @Valid @RequestBody SocialMediaPost post,
             @AuthenticationPrincipal AuthUser authUser) {
         SocialMediaSecurity.assertOrgWideMutate(authUser);
         UUID self = SocialMediaSecurity.requireUserId(authUser);
-        if (post.getCreatedBy() == null) {
-            post.setCreatedBy(self);
+        String status = clientStatus(post.getStatus());
+        if ("scheduled".equals(status) && post.getScheduledAt() == null) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "Pick a date and time to schedule this post.");
         }
+        // A create is always a new row authored by the caller; nothing about its publish
+        // outcome can be supplied by the client.
+        post.setId(null);
+        post.setCreatedBy(self);
+        post.setStatus(status == null ? "draft" : status);
+        post.setPublishedAt(null);
+        post.setPublishError(null);
+        post.setFacebookPostId(null);
+        post.setInstagramPostId(null);
+        post.setTiktokPostId(null);
+        post.setYoutubeVideoId(null);
+        post.setApprovedBy(null);
+        post.setApprovedAt(null);
         post.setCreatedAt(LocalDateTime.now());
         post.setUpdatedAt(LocalDateTime.now());
-        if (post.getStatus() == null) {
-            post.setStatus("draft");
-        }
         return ResponseEntity.ok(socialMediaPostRepository.save(post));
     }
 
@@ -151,7 +182,24 @@ public class SocialMediaPostController {
             if (details.getHashtags() != null) post.setHashtags(details.getHashtags());
             if (details.getLinkUrl() != null) post.setLinkUrl(details.getLinkUrl());
             if (details.getScheduledAt() != null) post.setScheduledAt(details.getScheduledAt());
-            if (details.getStatus() != null) post.setStatus(details.getStatus());
+            // Editing a post re-sends its current status; only an actual change is validated,
+            // and a change may never move a post into a publish-owned status.
+            if (details.getStatus() != null && !details.getStatus().isBlank()
+                    && !details.getStatus().trim().equalsIgnoreCase(post.getStatus())) {
+                String current = post.getStatus() == null ? "" : post.getStatus().toLowerCase();
+                if ("published".equals(current) || "publishing".equals(current)) {
+                    // Re-scheduling a live post would have the scheduler send it out again.
+                    throw new org.springframework.web.server.ResponseStatusException(
+                            org.springframework.http.HttpStatus.BAD_REQUEST,
+                            "This post has already been published; its status cannot be changed");
+                }
+                String next = clientStatus(details.getStatus());
+                if ("scheduled".equals(next) && post.getScheduledAt() == null) {
+                    throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                            "Choose a date and time before scheduling this post");
+                }
+                post.setStatus(next);
+            }
             if (details.getCampaignId() != null) post.setCampaignId(details.getCampaignId());
             post.setUpdatedAt(LocalDateTime.now());
             return ResponseEntity.ok(socialMediaPostRepository.save(post));
@@ -167,6 +215,11 @@ public class SocialMediaPostController {
         return socialMediaPostRepository.findById(id).map(post -> {
             if (body.get("scheduledAt") != null) {
                 post.setScheduledAt(LocalDateTime.parse(body.get("scheduledAt")));
+            }
+            if (post.getScheduledAt() == null) {
+                // The scheduler only picks up posts with a time; without one it would sit forever.
+                throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                        "Choose a date and time before scheduling this post");
             }
             post.setStatus("scheduled");
             post.setUpdatedAt(LocalDateTime.now());
@@ -188,34 +241,62 @@ public class SocialMediaPostController {
                         org.springframework.http.HttpStatus.CONFLICT,
                         "Post is already publishing or published");
             }
+            // The entity was loaded before the claim flipped the row to "publishing", so it
+            // still holds the status the post had when the user pressed Publish.
+            String previousStatus = post.getStatus() == null ? "draft" : post.getStatus();
+
             // Actually publish to the connected networks (Graph API etc.). force=true so an
             // explicit "Publish now" ignores the per-platform auto-post toggle.
-            Map<String, String> results = socialMediaPublisher.publishPost(post, true);
-            boolean anyPosted = results.values().stream().anyMatch(v -> v.startsWith("posted"));
-            boolean anyError = results.values().stream().anyMatch(v -> v.startsWith("error"));
+            Map<String, String> results;
+            try {
+                results = socialMediaPublisher.publishPost(post, true);
+            } catch (RuntimeException e) {
+                // Never leave the row stuck in "publishing".
+                post.setStatus("failed");
+                post.setPublishError(truncate(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+                post.setUpdatedAt(LocalDateTime.now());
+                socialMediaPostRepository.save(post);
+                throw e;
+            }
+            boolean anyPosted = com.lera.social_media_service.service.SocialMediaPublisher.anyPosted(results);
+            boolean allPosted = com.lera.social_media_service.service.SocialMediaPublisher.allPosted(results);
+            boolean anyError = com.lera.social_media_service.service.SocialMediaPublisher.anyError(results);
+            String summary = com.lera.social_media_service.service.SocialMediaPublisher.summarize(results);
 
             post.setUpdatedAt(LocalDateTime.now());
             log.info("Publish post {} -> {}", id, results);
             if (anyPosted) {
                 post.setStatus("published");
                 post.setPublishedAt(LocalDateTime.now());
-                post.setPublishError(anyError ? summarize(results) : null);
+                // Partial success keeps the reasons for the platforms that did not take it.
+                post.setPublishError(allPosted ? null : summary);
                 return ResponseEntity.ok(socialMediaPostRepository.save(post));
             }
-            // Nothing actually went out — persist the failure, then surface the reason cleanly.
+            if (!anyError) {
+                // Nothing was even attempted (no platform connected / none selected). That is not
+                // a failed send: put the post back where it was and say so plainly.
+                String restored = "failed".equals(previousStatus) || "publishing".equals(previousStatus)
+                        ? "draft" : previousStatus;
+                post.setStatus(restored);
+                post.setPublishError(summary);
+                socialMediaPostRepository.save(post);
+                throw new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY,
+                        "Not published — no selected platform is connected. The post is kept as "
+                                + ("draft".equals(restored) ? "a draft" : restored.replace('_', ' '))
+                                + ". (" + summary + ")");
+            }
+            // A platform was tried and refused — persist the failure, then surface the reason.
             post.setStatus("failed");
-            post.setPublishError(summarize(results));
+            post.setPublishError(summary);
             socialMediaPostRepository.save(post);
             throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.BAD_GATEWAY, summarize(results));
+                    org.springframework.http.HttpStatus.BAD_GATEWAY, summary);
         }).orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(
                 org.springframework.http.HttpStatus.NOT_FOUND, "Post not found"));
     }
 
-    private static String summarize(Map<String, String> results) {
-        String s = results.entrySet().stream()
-                .map(e -> e.getKey() + ": " + e.getValue())
-                .collect(java.util.stream.Collectors.joining("; "));
+    private static String truncate(String s) {
         // publish_error is VARCHAR(255) — keep it within bounds.
         return s.length() > 250 ? s.substring(0, 250) : s;
     }
