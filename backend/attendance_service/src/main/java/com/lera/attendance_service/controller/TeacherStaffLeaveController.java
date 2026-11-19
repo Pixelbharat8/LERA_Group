@@ -7,7 +7,9 @@ import com.lera.attendance_service.service.LeaveBalanceAccrualService;
 import com.lera.attendance_service.service.TeacherStaffLeaveService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.server.ResponseStatusException;
@@ -18,7 +20,9 @@ import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/leaves")
@@ -29,6 +33,35 @@ public class TeacherStaffLeaveController {
     private final TeacherStaffLeaveService leaveService;
     private final LeaveBalanceAccrualService accrualService;
     private final AttendanceAuthorizationService authz;
+    private final JdbcTemplate jdbcTemplate;
+
+    /**
+     * A leave row carries only the requester's users.id, so approval queues rendered
+     * "User ID: 1a2b…". Resolve display names from the shared users table in ONE batched query.
+     * Best-effort: if the lookup fails the list is still returned, just without names.
+     */
+    private List<TeacherStaffLeave> withUserNames(List<TeacherStaffLeave> leaves) {
+        if (leaves == null || leaves.isEmpty()) return leaves;
+        List<UUID> ids = leaves.stream().map(TeacherStaffLeave::getUserId)
+                .filter(Objects::nonNull).distinct().collect(Collectors.toList());
+        if (ids.isEmpty()) return leaves;
+        try {
+            Map<UUID, String> names = new HashMap<>();
+            String placeholders = ids.stream().map(x -> "?").collect(Collectors.joining(","));
+            jdbcTemplate.query("SELECT id, fullname FROM users WHERE id IN (" + placeholders + ")",
+                    (java.sql.ResultSet rs) -> { names.put(rs.getObject("id", UUID.class), rs.getString("fullname")); },
+                    ids.toArray());
+            leaves.forEach(l -> l.setUserName(names.get(l.getUserId())));
+        } catch (Exception e) {
+            log.warn("Could not resolve requester names for leave list: {}", e.getMessage());
+        }
+        return leaves;
+    }
+
+    /** The approver is whoever the JWT says is calling — never an id or role named in the body. */
+    private static String callerRole(AuthUser authUser) {
+        return authUser.getRoleName() == null ? null : authUser.getRoleName().trim().toUpperCase();
+    }
 
     /**
      * Flexible leave lookup by optional query params — backs the staff-detail page
@@ -85,7 +118,7 @@ public class TeacherStaffLeaveController {
     public ResponseEntity<List<TeacherStaffLeave>> getAllLeaves() {
         try {
             List<TeacherStaffLeave> leaves = leaveService.getAllLeaves();
-            return ResponseEntity.ok(leaves);
+            return ResponseEntity.ok(withUserNames(leaves));
         } catch (Exception e) {
             log.error("Error getting all leaves", e);
             return ResponseEntity.badRequest().build();
@@ -165,7 +198,7 @@ public class TeacherStaffLeaveController {
         try {
             authz.assertCenterAccess(authUser, centerId);
             List<TeacherStaffLeave> leaves = leaveService.getLeavesByCenter(centerId);
-            return ResponseEntity.ok(leaves);
+            return ResponseEntity.ok(withUserNames(leaves));
         } catch (ResponseStatusException e) {
             throw e;
         } catch (Exception e) {
@@ -185,7 +218,7 @@ public class TeacherStaffLeaveController {
         try {
             authz.assertCenterAccess(authUser, centerId);
             List<TeacherStaffLeave> leaves = leaveService.getPendingLeavesByCenter(centerId);
-            return ResponseEntity.ok(leaves);
+            return ResponseEntity.ok(withUserNames(leaves));
         } catch (ResponseStatusException e) {
             throw e;
         } catch (Exception e) {
@@ -251,8 +284,11 @@ public class TeacherStaffLeaveController {
         try {
             TeacherStaffLeave lv = leaveService.getLeaveById(id);
             authz.assertCenterAccessOrOrg(authUser, lv.getCenterId());
-            UUID approvedBy = UUID.fromString((String) payload.get("approvedBy"));
-            String approverRole = (String) payload.get("approverRole");
+            // Who approved, and in what role, comes from the JWT. The body's approvedBy /
+            // approverRole are ignored: a screen hard-coded "CENTER_ADMIN", so every decision
+            // was recorded (and notified) as the centre admin's whoever really made it.
+            UUID approvedBy = authz.requireUserId(authUser);
+            String approverRole = callerRole(authUser);
             Boolean isPaid = payload.get("isPaid") != null ? (Boolean) payload.get("isPaid") : true;
             String comments = (String) payload.get("comments");
             
@@ -278,9 +314,10 @@ public class TeacherStaffLeaveController {
         try {
             TeacherStaffLeave lv = leaveService.getLeaveById(id);
             authz.assertCenterAccessOrOrg(authUser, lv.getCenterId());
-            UUID rejectedBy = UUID.fromString((String) payload.get("rejectedBy"));
+            // Rejector identity and role come from the JWT, never the body (see approveLeave).
+            UUID rejectedBy = authz.requireUserId(authUser);
             String rejectionReason = (String) payload.get("rejectionReason");
-            String approverRole = (String) payload.get("approverRole");
+            String approverRole = callerRole(authUser);
             
             TeacherStaffLeave rejected = leaveService.rejectLeave(id, rejectedBy, rejectionReason, approverRole);
             return ResponseEntity.ok(rejected);
@@ -293,23 +330,44 @@ public class TeacherStaffLeaveController {
     }
 
     /**
-     * Cancel leave
+     * Cancel leave.
+     *
+     * Two callers are allowed:
+     *  - an approver (org-wide roles, CENTER_MANAGER, CENTER_ADMIN) — unchanged rights, bound to
+     *    their own centre unless org-wide;
+     *  - the leave's OWNER, whatever their role, for a request that is still PENDING. Ownership is
+     *    decided by comparing the JWT user id with the row's user_id; the {@code userId} query
+     *    parameter is never trusted for it. This used to be role-gated to approvers only, so the
+     *    self-cancel branch below it was unreachable and every teacher got a 403.
+     * An already-APPROVED leave has had its days deducted, so undoing it stays with an approver.
      */
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','CHAIRMAN','CEO','DIRECTOR','CENTER_MANAGER','CENTER_ADMIN')")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<Void> cancelLeave(
             @PathVariable UUID id,
-            @RequestParam UUID userId,
+            @RequestParam(required = false) UUID userId,
             @AuthenticationPrincipal AuthUser authUser) {
         try {
+            authz.assertAuthenticated(authUser);
             TeacherStaffLeave lv = leaveService.getLeaveById(id);
-            if (authUser.getUserId() != null && authUser.getUserId().equals(userId)
-                    && userId.equals(lv.getUserId())) {
-                authz.assertCanReadLeave(authUser, lv);
+            boolean approver = authz.isOrgWide(authUser) || authz.isJwtCenterBindRole(authUser);
+            boolean owner = authUser.getUserId() != null && authUser.getUserId().equals(lv.getUserId());
+            if (approver) {
+                if (!owner) {
+                    authz.assertCenterAccessOrOrg(authUser, lv.getCenterId());
+                }
+            } else if (owner) {
+                if (!"PENDING".equals(lv.getStatus())) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "Only a pending leave request can be cancelled by its owner. "
+                                    + "Ask your manager to cancel an approved leave.");
+                }
             } else {
-                authz.assertCenterAccessOrOrg(authUser, lv.getCenterId());
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You can only cancel your own leave request");
             }
-            leaveService.cancelLeave(id, userId);
+            // The service insists the cancellation is made in the requester's name; the caller
+            // has been authorised above, so pass the row's own requester.
+            leaveService.cancelLeave(id, lv.getRequestedBy());
             return ResponseEntity.ok().build();
         } catch (ResponseStatusException e) {
             throw e;

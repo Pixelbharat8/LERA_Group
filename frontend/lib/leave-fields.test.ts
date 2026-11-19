@@ -84,3 +84,44 @@ describe("leave decisions are read back from the fields they were written to", (
     expect(approvalsPage).toMatch(/l\.rejectionReason : l\.comments/);
   });
 });
+
+/**
+ * Later defects on the same two leave screens (/dashboard/teacher/leave and
+ * /dashboard/attendance/leave-approvals):
+ *  - a teacher could never cancel their own request: DELETE /api/leaves/{id} was role-gated to
+ *    approvers, so the self-cancel branch behind it was unreachable;
+ *  - every decision was recorded as "CENTER_ADMIN" because the page hard-coded the role in the
+ *    body and the controller stored whatever the body said;
+ *  - the balance cards showed an invented 12 / 12 whenever the balance call failed.
+ */
+describe("leave self-service and approver identity", () => {
+  const controller = read(`${ATTENDANCE}/controller/TeacherStaffLeaveController.java`);
+  const teacherLeavePage = read("frontend/app/dashboard/teacher/leave/page.tsx");
+  const leaveApprovalsPage = read("frontend/app/dashboard/attendance/leave-approvals/page.tsx");
+
+  it("takes the approver's identity and role from the login, never the request body", () => {
+    expect(controller).not.toMatch(/payload\.get\("approverRole"\)/);
+    expect(controller).not.toMatch(/payload\.get\("approvedBy"\)/);
+    expect(controller).not.toMatch(/payload\.get\("rejectedBy"\)/);
+    expect(leaveApprovalsPage).not.toMatch(/approverRole:/);
+    expect(leaveApprovalsPage).not.toMatch(/Approved by Center Admin/);
+  });
+
+  it("lets the owner of a leave reach the cancel endpoint", () => {
+    const cancel = controller.slice(controller.indexOf('@DeleteMapping("/{id}")'));
+    expect(cancel.slice(0, 200)).toMatch(/@PreAuthorize\("isAuthenticated\(\)"\)/);
+    expect(cancel.slice(0, 1500)).toMatch(/authUser\.getUserId\(\)\.equals\(lv\.getUserId\(\)\)/);
+  });
+
+  it("never shows an invented leave balance", () => {
+    expect(teacherLeavePage).not.toMatch(/remainingLeaves: 12/);
+    expect(teacherLeavePage).not.toMatch(/\?\? 12\)/);
+    expect(teacherLeavePage).toMatch(/Could not load your leave balance/);
+  });
+
+  it("names the requester and loads the org-wide list for roles with no centre", () => {
+    expect(leaveApprovalsPage).not.toMatch(/User ID: \{/);
+    expect(leaveApprovalsPage).toMatch(/leave\.userName/);
+    expect(leaveApprovalsPage).toMatch(/\/api\/leaves\/all/);
+  });
+});

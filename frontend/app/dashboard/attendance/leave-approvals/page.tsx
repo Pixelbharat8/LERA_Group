@@ -16,6 +16,26 @@ export default function LeaveApprovalsPage() {
   const [pendingCount, setPendingCount] = useState(0);
   const [selectedLeave, setSelectedLeave] = useState<LeaveRequest | null>(null);
   const [showDetailModal, setShowDetailModal] = useState(false);
+  const [loadError, setLoadError] = useState('');
+
+  // Chairman / CEO / Director / Super Admin approve across every centre and often have no
+  // centre of their own, so they load the org-wide list instead of one centre's.
+  const isOrgWide = (u: any) =>
+    ['SUPER_ADMIN', 'SUPERADMIN', 'CHAIRMAN', 'CEO', 'DIRECTOR'].includes(
+      String(u?.roleName || u?.role || '').toUpperCase()
+    );
+
+  const loadFor = (u: any) => {
+    if (isOrgWide(u)) {
+      fetchLeaves(null);
+    } else if (u?.centerId) {
+      fetchLeaves(u.centerId);
+      fetchPendingCount(u.centerId);
+    } else {
+      setLoadError('Your account is not assigned to a centre, so there are no leave requests to show.');
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     const userDataStr = Cookies.get('userData');
@@ -30,10 +50,7 @@ export default function LeaveApprovalsPage() {
         const userData = JSON.parse(userDataStr);
         setUser(userData);
         
-        if (userData.centerId) {
-          fetchLeaves(userData.centerId);
-          fetchPendingCount(userData.centerId);
-        }
+        loadFor(userData);
       } catch (error) {
         console.error('Error parsing user data:', error);
         router.push('/auth/login');
@@ -51,13 +68,18 @@ export default function LeaveApprovalsPage() {
     }
   }, [statusFilter, leaves]);
 
-  const fetchLeaves = async (centerId: string) => {
+  // centerId === null → org-wide list (GET /api/leaves/all, org-wide roles only).
+  const fetchLeaves = async (centerId: string | null) => {
     try {
-      const data = await apiFetch(`/api/leaves/center/${centerId}`);
-      setLeaves(Array.isArray(data) ? data : []);
-    } catch (error) {
+      const data = await apiFetch(centerId ? `/api/leaves/center/${centerId}` : '/api/leaves/all');
+      const list: LeaveRequest[] = Array.isArray(data) ? data : Array.isArray(data?.content) ? data.content : [];
+      setLeaves(list);
+      if (!centerId) setPendingCount(list.filter((l) => l.status === 'PENDING').length);
+      setLoadError('');
+    } catch (error: any) {
       console.error('Error fetching leaves:', error);
       setLeaves([]);
+      setLoadError(error?.message || 'Could not load leave requests.');
     } finally {
       setLoading(false);
     }
@@ -76,23 +98,18 @@ export default function LeaveApprovalsPage() {
     if (!user || !confirm('Are you sure you want to approve this leave?')) return;
     
     try {
+      // The server records who approved and in which role from the login itself.
       await apiFetch(`/api/leaves/${leaveId}/approve`, {
         method: 'PUT',
-        body: JSON.stringify({
-          approvedBy: user.id,
-          approverRole: 'CENTER_ADMIN',
-          isPaid: isPaid,
-          comments: 'Approved by Center Admin'
-        })
+        body: JSON.stringify({ isPaid: isPaid })
       });
 
       alert('Leave approved successfully!');
-      fetchLeaves(user.centerId);
-      fetchPendingCount(user.centerId);
+      loadFor(user);
       setShowDetailModal(false);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error approving leave:', error);
-      alert('Error approving leave');
+      alert(error?.message || 'Error approving leave');
     }
   };
 
@@ -105,20 +122,15 @@ export default function LeaveApprovalsPage() {
     try {
       await apiFetch(`/api/leaves/${leaveId}/reject`, {
         method: 'PUT',
-        body: JSON.stringify({
-          rejectedBy: user.id,
-          rejectionReason: rejectionReason,
-          approverRole: 'CENTER_ADMIN'
-        })
+        body: JSON.stringify({ rejectionReason: rejectionReason })
       });
 
       alert('Leave rejected successfully');
-      fetchLeaves(user.centerId);
-      fetchPendingCount(user.centerId);
+      loadFor(user);
       setShowDetailModal(false);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error rejecting leave:', error);
-      alert('Error rejecting leave');
+      alert(error?.message || 'Error rejecting leave');
     }
   };
 
@@ -189,7 +201,11 @@ export default function LeaveApprovalsPage() {
           <div className="flex justify-between items-center">
             <div>
               <h1 className="text-3xl font-bold text-gray-900">Leave Approvals</h1>
-              <p className="text-gray-600 mt-1">Review and approve leave requests for your center</p>
+              <p className="text-gray-600 mt-1">
+                {isOrgWide(user)
+                  ? 'Review and approve leave requests across all centres'
+                  : 'Review and approve leave requests for your center'}
+              </p>
             </div>
             <div className="bg-yellow-100 text-yellow-800 px-4 py-2 rounded-lg">
               <span className="font-semibold text-2xl">{pendingCount}</span>
@@ -197,6 +213,12 @@ export default function LeaveApprovalsPage() {
             </div>
           </div>
         </div>
+
+        {loadError && (
+          <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg mb-6">
+            {loadError}
+          </div>
+        )}
 
         {/* Stats Cards */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-6">
@@ -271,7 +293,7 @@ export default function LeaveApprovalsPage() {
                   {filteredLeaves.map((leave) => (
                     <tr key={leave.id} className="hover:bg-gray-50">
                       <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="text-sm font-medium text-gray-900">User ID: {leave.userId?.slice(0, 8)}...</div>
+                        <div className="text-sm font-medium text-gray-900">{leave.userName || 'Name not recorded'}</div>
                         <div className="text-xs text-gray-500">{leave.userType}</div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">
@@ -347,6 +369,11 @@ export default function LeaveApprovalsPage() {
 
               <div className="space-y-4">
                 <div>
+                  <label className="text-sm font-semibold text-gray-700">Employee</label>
+                  <p className="text-gray-900">{selectedLeave.userName || 'Name not recorded'}</p>
+                </div>
+
+                <div>
                   <label className="text-sm font-semibold text-gray-700">Leave Type</label>
                   <p className="text-gray-900">{selectedLeave.leaveType?.replace(/_/g, ' ')}</p>
                 </div>
@@ -396,6 +423,15 @@ export default function LeaveApprovalsPage() {
                     </span>
                   </p>
                 </div>
+
+                {(selectedLeave.status === 'APPROVED' || selectedLeave.status === 'REJECTED') && selectedLeave.approverRole && (
+                  <div>
+                    <label className="text-sm font-semibold text-gray-700">
+                      {selectedLeave.status === 'APPROVED' ? 'Approved by' : 'Rejected by'}
+                    </label>
+                    <p className="text-gray-900">{selectedLeave.approverRole.replace(/_/g, ' ')}</p>
+                  </div>
+                )}
 
                 {selectedLeave.status === 'REJECTED' && selectedLeave.rejectionReason && (
                   <div className="bg-red-50 border border-red-200 rounded-lg p-4">

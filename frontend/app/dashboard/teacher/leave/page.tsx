@@ -10,7 +10,9 @@ export default function TeacherLeavePage() {
   const router = useRouter();
   const [user, setUser] = useState<any>(null);
   const [leaves, setLeaves] = useState<LeaveRequest[]>([]);
-  const [leaveBalance, setLeaveBalance] = useState({ remainingLeaves: 12, totalLeaves: 12, usedLeaves: 0 });
+  // null until the balance has really loaded — never a made-up entitlement.
+  const [leaveBalance, setLeaveBalance] = useState<{ remainingLeaves: number | null; totalLeaves: number | null; usedLeaves: number | null } | null>(null);
+  const [balanceError, setBalanceError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   // History filter + view
@@ -72,18 +74,21 @@ export default function TeacherLeavePage() {
   const fetchLeaveBalance = async (userId: string) => {
     try {
       const data = await apiFetch(`/api/leaves/balance/${userId}`) as any;
-      if (data && typeof data === 'object') {
-        // Map the accrual API's keys to the card fields — the raw response uses
-        // expectedAnnualLeaves/totalAvailable/totalUsedThisYear, so assigning it
-        // directly left the cards reading undefined (blank). Fall back to numbers.
-        setLeaveBalance({
-          totalLeaves: Number(data.expectedAnnualLeaves ?? data.totalLeaves ?? 12),
-          remainingLeaves: Number(data.totalAvailable ?? data.remainingLeaves ?? 0),
-          usedLeaves: Number(data.totalUsedThisYear ?? data.usedLeaves ?? 0),
-        });
-      }
+      if (!data || typeof data !== 'object') throw new Error('Empty leave balance response');
+      // Map the accrual API's keys to the card fields — the raw response uses
+      // expectedAnnualLeaves/totalAvailable/totalUsedThisYear. A figure the server did not
+      // send stays null and renders as "—"; nothing is assumed.
+      const num = (v: unknown): number | null => (v === null || v === undefined || Number.isNaN(Number(v)) ? null : Number(v));
+      setLeaveBalance({
+        totalLeaves: num(data.expectedAnnualLeaves ?? data.totalLeaves),
+        remainingLeaves: num(data.totalAvailable ?? data.remainingLeaves),
+        usedLeaves: num(data.totalUsedThisYear ?? data.usedLeaves),
+      });
+      setBalanceError(false);
     } catch (error) {
       console.error('Error fetching leave balance:', error);
+      setLeaveBalance(null);
+      setBalanceError(true);
     }
   };
 
@@ -140,16 +145,17 @@ export default function TeacherLeavePage() {
     if (!user || !confirm('Are you sure you want to cancel this leave request?')) return;
     
     try {
-      await apiFetch(`/api/leaves/${leaveId}?userId=${user.id}`, {
+      // The server decides ownership from the login, not from an id sent here.
+      await apiFetch(`/api/leaves/${leaveId}`, {
         method: 'DELETE'
       });
 
       alert('Leave request cancelled successfully');
       fetchLeaves(user.id);
       fetchLeaveBalance(user.id);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error cancelling leave:', error);
-      alert('Error cancelling leave request');
+      alert(error?.message || 'Error cancelling leave request');
     }
   };
 
@@ -242,20 +248,25 @@ export default function TeacherLeavePage() {
         </div>
 
         {/* Leave Balance Card */}
+        {balanceError && (
+          <div className="bg-yellow-50 border border-yellow-200 text-yellow-800 px-4 py-3 rounded-lg mb-4">
+            Could not load your leave balance. The figures below are unavailable — please try again later.
+          </div>
+        )}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
           <div className="bg-gradient-to-br from-blue-500 to-blue-600 rounded-lg shadow-md p-6 text-white">
             <h3 className="text-lg font-semibold mb-2">Total Annual Leave</h3>
-            <p className="text-4xl font-bold">{leaveBalance.totalLeaves}</p>
+            <p className="text-4xl font-bold">{leaveBalance?.totalLeaves ?? '—'}</p>
             <p className="text-blue-100 text-sm mt-1">days per year</p>
           </div>
           <div className="bg-gradient-to-br from-green-500 to-green-600 rounded-lg shadow-md p-6 text-white">
             <h3 className="text-lg font-semibold mb-2">Remaining Leave</h3>
-            <p className="text-4xl font-bold">{leaveBalance.remainingLeaves}</p>
+            <p className="text-4xl font-bold">{leaveBalance?.remainingLeaves ?? '—'}</p>
             <p className="text-green-100 text-sm mt-1">days available</p>
           </div>
           <div className="bg-gradient-to-br from-orange-500 to-orange-600 rounded-lg shadow-md p-6 text-white">
             <h3 className="text-lg font-semibold mb-2">Used Leave</h3>
-            <p className="text-4xl font-bold">{leaveBalance.usedLeaves}</p>
+            <p className="text-4xl font-bold">{leaveBalance?.usedLeaves ?? '—'}</p>
             <p className="text-orange-100 text-sm mt-1">days taken</p>
           </div>
         </div>
@@ -503,13 +514,16 @@ export default function TeacherLeavePage() {
                         </span>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                        {(leave.status === 'PENDING' || leave.status === 'APPROVED') && (
+                        {leave.status === 'PENDING' && (
                           <button
                             onClick={() => cancelLeave(leave.id)}
                             className="text-red-600 hover:text-red-900"
                           >
                             Cancel
                           </button>
+                        )}
+                        {leave.status === 'APPROVED' && (
+                          <span className="text-xs text-gray-500">Ask your manager to cancel</span>
                         )}
                         {leave.status === 'REJECTED' && leave.rejectionReason && (
                           <span className="text-xs text-gray-500" title={leave.rejectionReason}>

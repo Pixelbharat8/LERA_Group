@@ -28,6 +28,17 @@ public interface AttendanceRepository extends JpaRepository<AttendanceRecord, UU
 
     Page<AttendanceRecord> findByCenterId(UUID centerId, Pageable pageable);
 
+    /** Records for one day [start, end): by check-in time when present, else by creation time. */
+    @Query(value = "SELECT a FROM AttendanceRecord a WHERE "
+            + "(a.checkInTime IS NOT NULL AND a.checkInTime >= :start AND a.checkInTime < :end) "
+            + "OR (a.checkInTime IS NULL AND a.createdAt >= :start AND a.createdAt < :end)",
+            countQuery = "SELECT COUNT(a) FROM AttendanceRecord a WHERE "
+            + "(a.checkInTime IS NOT NULL AND a.checkInTime >= :start AND a.checkInTime < :end) "
+            + "OR (a.checkInTime IS NULL AND a.createdAt >= :start AND a.createdAt < :end)")
+    Page<AttendanceRecord> findForDay(@Param("start") java.time.LocalDateTime start,
+                                      @Param("end") java.time.LocalDateTime end,
+                                      Pageable pageable);
+
     @Query("SELECT COUNT(a) FROM AttendanceRecord a WHERE (:centerId IS NULL OR a.centerId = :centerId)")
     long countForOptionalCenter(@Param("centerId") UUID centerId);
 

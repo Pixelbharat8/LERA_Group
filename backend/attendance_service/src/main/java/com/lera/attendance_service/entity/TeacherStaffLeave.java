@@ -43,6 +43,12 @@ public class TeacherStaffLeave {
     @Column(name = "user_id", nullable = false)
     private UUID userId; // Teacher or Staff ID
 
+    // Not persisted — the requester's display name, filled in on list responses from the shared
+    // users table (TeacherStaffLeaveController.withUserNames) so approval queues can show a
+    // person instead of a bare user id.
+    @jakarta.persistence.Transient
+    private String userName;
+
     @Column(name = "center_id", nullable = false)
     private UUID centerId; // Which center
 

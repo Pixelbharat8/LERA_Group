@@ -6,6 +6,8 @@
 export type LeaveRequest = {
   id: string;
   userId?: string;
+  /** Requester's display name — filled in by the centre / org-wide list endpoints only. */
+  userName?: string | null;
   userType?: string;
   leaveType?: string;
   status?: string;
@@ -18,4 +20,6 @@ export type LeaveRequest = {
   requestedAt?: string;
   documents?: string;
   comments?: string;
+  /** Role of whoever approved/rejected, recorded by the server from their login. */
+  approverRole?: string | null;
 };

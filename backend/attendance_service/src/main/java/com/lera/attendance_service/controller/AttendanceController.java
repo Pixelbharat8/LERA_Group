@@ -14,6 +14,9 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import jakarta.validation.Valid;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -66,6 +69,34 @@ public class AttendanceController {
         }
     }
     
+    /** Parses the optional {@code date} filter (ISO yyyy-MM-dd); blank means "no filter". */
+    private static LocalDate parseDay(String date) {
+        if (date == null || date.isBlank()) return null;
+        try {
+            return LocalDate.parse(date.trim());
+        } catch (DateTimeParseException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "date must be yyyy-MM-dd");
+        }
+    }
+
+    /**
+     * The day a record belongs to: its check-in day when it has one, otherwise the day it was
+     * created (the same rule {@code getUserAttendanceSummary} uses for its per-day rows).
+     */
+    private static LocalDate dayOf(AttendanceRecord r) {
+        LocalDateTime t = r.getCheckInTime() != null ? r.getCheckInTime() : r.getCreatedAt();
+        return t != null ? t.toLocalDate() : null;
+    }
+
+    /**
+     * {@code date} was declared on the list endpoint but no branch read it, so a date picker
+     * sending it got every record ever taken. Returns a new list (the source may be a cached one).
+     */
+    private static List<AttendanceRecord> forDay(List<AttendanceRecord> records, LocalDate day) {
+        if (day == null || records == null) return records;
+        return records.stream().filter(r -> day.equals(dayOf(r))).collect(Collectors.toList());
+    }
+
     @GetMapping
     public ResponseEntity<?> getAllAttendance(
             @RequestParam(required = false) String date,
@@ -78,32 +109,57 @@ public class AttendanceController {
             Pageable pageable,
             @AuthenticationPrincipal AuthUser authUser) {
         authz.assertAuthenticated(authUser);
+        // Authorisation is always checked against the unfiltered list; `date` only narrows the result.
+        LocalDate day = parseDay(date);
         if (markedBy != null) {
             UUID effectiveMarker = authz.effectiveMarkedById(authUser, markedBy);
             List<AttendanceRecord> list = attendanceService.getAttendanceByMarkedBy(effectiveMarker);
             authz.assertAttendanceRecordsForCaller(authUser, list);
-            return ResponseEntity.ok(withNames(list));
+            return ResponseEntity.ok(withNames(forDay(list, day)));
         }
         if (studentId != null) {
             assertStudentOwnership(authUser, studentId);
             List<AttendanceRecord> list = attendanceService.getAttendanceByStudent(studentId);
             authz.assertAttendanceRecordsForCaller(authUser, list);
-            return ResponseEntity.ok(withNames(list));
+            return ResponseEntity.ok(withNames(forDay(list, day)));
         }
         if (classId != null) {
+            // A whole class's roster is for staff. Families read their own child via studentId.
+            String callerRole = authUser.getRoleName() == null ? "" : authUser.getRoleName().toUpperCase();
+            if ("STUDENT".equals(callerRole) || "PARENT".equals(callerRole)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "Specify studentId to read attendance");
+            }
             List<AttendanceRecord> list = attendanceService.getAttendanceByClass(classId);
             authz.assertAttendanceRecordsForCaller(authUser, list);
-            return ResponseEntity.ok(withNames(list));
+            return ResponseEntity.ok(withNames(forDay(list, day)));
+        }
+        // An explicit centerId used to be honoured for ANY non-manager role, so a parent, student
+        // or teacher could list a whole centre (any centre) with student names. Only org-wide
+        // roles may name an arbitrary centre; centre staff may name their own.
+        if (centerId != null && !authz.isOrgWide(authUser) && !authz.isJwtCenterBindRole(authUser)) {
+            if (!authz.mayDefaultToJwtCenterAttendanceList(authUser)
+                    || authUser.getCenterId() == null
+                    || !authUser.getCenterId().equals(centerId)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "Cannot query this center's attendance");
+            }
         }
         UUID effCenter = authz.effectiveQueryCenterId(authUser, centerId);
         if (effCenter != null) {
-            return ResponseEntity.ok(withNames(attendanceService.getAttendanceByCenter(effCenter)));
+            return ResponseEntity.ok(withNames(forDay(attendanceService.getAttendanceByCenter(effCenter), day)));
         }
         if (authz.isOrgWide(authUser)) {
-            return ResponseEntity.ok(attendanceService.getAllAttendance(pageable));
+            // Org-wide stays a Page (the superadmin overview reads .content / .totalElements).
+            org.springframework.data.domain.Page<AttendanceRecord> page = day != null
+                    ? attendanceService.getAllAttendanceForDay(day, pageable)
+                    : attendanceService.getAllAttendance(pageable);
+            withNames(page.getContent());
+            return ResponseEntity.ok(page);
         }
         if (authz.mayDefaultToJwtCenterAttendanceList(authUser) && authUser.getCenterId() != null) {
-            return ResponseEntity.ok(withNames(attendanceService.getAttendanceByCenter(authUser.getCenterId())));
+            return ResponseEntity.ok(withNames(
+                    forDay(attendanceService.getAttendanceByCenter(authUser.getCenterId()), day)));
         }
         throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                 "Specify centerId or studentId for attendance list queries");

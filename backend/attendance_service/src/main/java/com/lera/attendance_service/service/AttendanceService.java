@@ -45,6 +45,14 @@ public class AttendanceService {
         return attendanceRepository.findAll(pageable);
     }
 
+    /**
+     * One day's records across every centre. A record belongs to its check-in day when it has
+     * one, otherwise to the day it was created.
+     */
+    public Page<AttendanceRecord> getAllAttendanceForDay(LocalDate day, Pageable pageable) {
+        return attendanceRepository.findForDay(day.atStartOfDay(), day.plusDays(1).atStartOfDay(), pageable);
+    }
+
     @Cacheable(value = "attendance", key = "'student-' + #studentId")
     public List<AttendanceRecord> getAttendanceByStudent(UUID studentId) {
         return attendanceRepository.findByStudentIdOrderByCreatedAtDesc(studentId);

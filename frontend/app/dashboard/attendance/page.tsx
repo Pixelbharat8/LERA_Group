@@ -41,6 +41,21 @@ interface ClassSession {
   className?: string;
 }
 
+// List endpoints answer with either a plain array or a Spring Page ({content:[...]}),
+// depending on the caller's role — accept both.
+const asList = <T,>(x: any): T[] =>
+  Array.isArray(x) ? x : Array.isArray(x?.content) ? x.content : [];
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+// Calendar day in the browser's own timezone (toISOString() is UTC — before 07:00 in
+// Vietnam it still names yesterday).
+const localDay = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+// Wall-clock timestamp with no zone, which is what the backend's LocalDateTime stores and
+// hands back. Sending toISOString() ("…Z") saved the UTC clock time, so a 10:00 check-in in
+// Vietnam was displayed as 03:00.
+const localDateTime = (d: Date) =>
+  `${localDay(d)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+
 export default function AttendancePage() {
   const { centerId: userCenterId, shouldFilterByCenter, loading: userLoading } = useUserCenter();
   const { t } = useLanguage();
@@ -49,7 +64,9 @@ export default function AttendancePage() {
   const [centers, setCenters] = useState<Center[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split("T")[0]);
+  const [selectedDate, setSelectedDate] = useState(() => localDay(new Date()));
+  // Set when the server holds more records for the day than it returned in one page.
+  const [totalForDay, setTotalForDay] = useState<number | null>(null);
   const [selectedCenter, setSelectedCenter] = useState<string>("all");
   const [selectedStatus, setSelectedStatus] = useState<string>("all");
   const [showMarkModal, setShowMarkModal] = useState(false);
@@ -71,35 +88,40 @@ export default function AttendancePage() {
       setLoading(true);
       
       // Fetch attendance, students, and centers in parallel
+      // The selected day is filtered by the server; size only matters to org-wide roles,
+      // whose list is paginated.
+      const dayQuery = `/api/attendance?date=${encodeURIComponent(selectedDate)}&size=2000`;
       const attendanceUrl = shouldFilterByCenter 
-        ? buildCenterFilterUrl("/api/attendance", userCenterId)
-        : "/api/attendance";
+        ? buildCenterFilterUrl(dayQuery, userCenterId)
+        : dayQuery;
       const studentsUrl = shouldFilterByCenter 
         ? buildCenterFilterUrl("/api/students", userCenterId)
         : "/api/students";
       
       const [attendanceData, studentsData, centersData] = await Promise.all([
-        apiFetch(attendanceUrl).catch(() => []),
+        apiFetch(attendanceUrl),
         apiFetch(studentsUrl).catch(() => []),
         apiFetch("/api/centers").catch(() => [])
       ]);
       
       // Build students map
-      const studentsArr = Array.isArray(studentsData) ? studentsData : [];
+      const studentsArr = asList<Student>(studentsData);
       const studentsMap: {[key: string]: Student} = {};
       studentsArr.forEach((s: Student) => { studentsMap[s.id] = s; });
       setStudents(studentsMap);
       setStudentList(studentsArr);
       
       // Build centers array
-      const centersArr = Array.isArray(centersData) ? centersData : [];
+      const centersArr = asList<Center>(centersData);
       setCenters(centersArr);
       
       // Enrich attendance records with names
-      const recordsArr = Array.isArray(attendanceData) ? attendanceData : [];
+      const recordsArr = asList<any>(attendanceData);
+      const total = Number(attendanceData?.totalElements);
+      setTotalForDay(Number.isFinite(total) && total > recordsArr.length ? total : null);
       const enrichedRecords = recordsArr.map((r: any) => ({
         ...r,
-        studentName: studentsMap[r.studentId]?.fullname || studentsMap[r.studentId]?.name || r.studentId?.substring(0, 8) + "...",
+        studentName: r.studentName || studentsMap[r.studentId]?.fullname || studentsMap[r.studentId]?.name || "Name not recorded",
         centerName: centersArr.find((c: Center) => c.id === r.centerId)?.name || 
                     (studentsMap[r.studentId]?.centerId ? centersArr.find((c: Center) => c.id === studentsMap[r.studentId]?.centerId)?.name : null) || "N/A"
       }));
@@ -109,6 +131,7 @@ export default function AttendancePage() {
     } catch (err: any) {
       setError(err.message || "Failed to load attendance");
       setRecords([]);
+      setTotalForDay(null);
     } finally {
       setLoading(false);
     }
@@ -126,7 +149,7 @@ export default function AttendancePage() {
         centerId: shouldFilterByCenter ? userCenterId : (students[markingForm.studentId]?.centerId || null),
         status: markingForm.status,
         notes: markingForm.notes || null,
-        checkInTime: markingForm.status === "PRESENT" ? new Date().toISOString() : null
+        checkInTime: markingForm.status === "PRESENT" ? localDateTime(new Date()) : null
       };
       
       await apiFetch("/api/attendance", {
@@ -136,7 +159,10 @@ export default function AttendancePage() {
       
       setShowMarkModal(false);
       setMarkingForm({ studentId: "", status: "PRESENT", notes: "" });
-      await fetchData();
+      // The record is filed under today. If another day is on screen, switch to today (which
+      // reloads the list) so the mark that was just saved is actually visible.
+      if (selectedDate !== localDay(new Date())) setSelectedDate(localDay(new Date()));
+      else await fetchData();
       alert("Attendance marked successfully!");
     } catch (err: any) {
       alert(err.message || "Failed to mark attendance");
@@ -164,6 +190,10 @@ export default function AttendancePage() {
       default: return "bg-gray-100 text-gray-800";
     }
   };
+
+  // The tiles count the selected day; only call it "today" when it is.
+  const isToday = selectedDate === localDay(new Date());
+  const dayLabel = (todayKey: string, word: string) => (isToday ? t(todayKey) : `${word} on ${selectedDate}`);
 
   // Filter records by center and status
   const filteredRecords = records.filter(r => {
@@ -215,7 +245,7 @@ export default function AttendancePage() {
             <div className="w-12 h-12 bg-green-100 rounded-lg flex items-center justify-center text-2xl">✅</div>
             <div>
               <p className="text-2xl font-bold text-gray-900">{filteredRecords.filter(r => r.status === "PRESENT").length}</p>
-              <p className="text-sm text-gray-500">{t("presentToday")}</p>
+              <p className="text-sm text-gray-500">{dayLabel("presentToday", "Present")}</p>
             </div>
           </div>
         </div>
@@ -224,7 +254,7 @@ export default function AttendancePage() {
             <div className="w-12 h-12 bg-red-100 rounded-lg flex items-center justify-center text-2xl">❌</div>
             <div>
               <p className="text-2xl font-bold text-gray-900">{filteredRecords.filter(r => r.status === "ABSENT").length}</p>
-              <p className="text-sm text-gray-500">{t("absentToday")}</p>
+              <p className="text-sm text-gray-500">{dayLabel("absentToday", "Absent")}</p>
             </div>
           </div>
         </div>
@@ -233,7 +263,7 @@ export default function AttendancePage() {
             <div className="w-12 h-12 bg-yellow-100 rounded-lg flex items-center justify-center text-2xl">⏰</div>
             <div>
               <p className="text-2xl font-bold text-gray-900">{filteredRecords.filter(r => r.status === "LATE").length}</p>
-              <p className="text-sm text-gray-500">{t("lateToday")}</p>
+              <p className="text-sm text-gray-500">{dayLabel("lateToday", "Late")}</p>
             </div>
           </div>
         </div>
@@ -250,7 +280,13 @@ export default function AttendancePage() {
 
       {error && (
         <div className="bg-yellow-50 border border-yellow-200 text-yellow-700 px-4 py-3 rounded-lg">
-          {error} - The attendance service may not be running or have data yet.
+          Could not load attendance: {error}
+        </div>
+      )}
+
+      {totalForDay !== null && (
+        <div className="bg-yellow-50 border border-yellow-200 text-yellow-700 px-4 py-3 rounded-lg">
+          Showing {records.length} of {totalForDay} records for this day. Choose a centre-specific view to see the rest.
         </div>
       )}
 
@@ -328,7 +364,7 @@ export default function AttendancePage() {
               {filteredRecords.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-6 py-12 text-center text-gray-500">
-                    No attendance records found. Click "Mark Attendance" to start!
+                    No attendance records for {selectedDate}.
                   </td>
                 </tr>
               ) : (
