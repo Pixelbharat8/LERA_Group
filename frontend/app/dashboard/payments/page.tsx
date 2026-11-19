@@ -66,8 +66,26 @@ type FinancialStats = {
   averagePayment: number;
 };
 
+// Roles the payment service accepts for staff payment/invoice calls (PaymentAccessService /
+// InvoiceAccessService). Any other role gets 403 on every request this page makes.
+const PAYMENT_STAFF_ROLES = ["CHAIRMAN", "SUPER_ADMIN", "SUPERADMIN", "CEO", "DIRECTOR", "CENTER_MANAGER", "ACCOUNTANT"];
+// DELETE /api/payments/{id} is org-wide roles only.
+const PAYMENT_DELETE_ROLES = ["CHAIRMAN", "SUPER_ADMIN", "SUPERADMIN", "CEO", "DIRECTOR"];
+
+// List endpoints answer with a bare array when filtered and a Spring Page ({content: [...]})
+// when not — accept both.
+function asList<T>(data: unknown): T[] {
+  if (Array.isArray(data)) return data as T[];
+  const content = (data as { content?: unknown } | null | undefined)?.content;
+  return Array.isArray(content) ? (content as T[]) : [];
+}
+
 export default function PaymentsPage() {
-  const { centerId: userCenterId, shouldFilterByCenter, loading: userLoading } = useUserCenter();
+  const { centerId: userCenterId, shouldFilterByCenter, userRole, loading: userLoading } = useUserCenter();
+  // Same role source as the dashboard layout: userData.roleName, else the actualRole cookie.
+  const normalizedRole = (userRole || Cookies.get("actualRole") || "").toUpperCase();
+  const roleAllowed = PAYMENT_STAFF_ROLES.includes(normalizedRole);
+  const canDelete = PAYMENT_DELETE_ROLES.includes(normalizedRole);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [students, setStudents] = useState<{ [key: string]: Student }>({});
   const [centers, setCenters] = useState<Center[]>([]);
@@ -117,10 +135,14 @@ export default function PaymentsPage() {
   });
 
   useEffect(() => {
-    if (!userLoading) {
-      fetchData();
+    if (userLoading) return;
+    if (!roleAllowed) {
+      // Every call would be refused; don't fire them and don't draw 0 ₫ cards (see below).
+      setLoading(false);
+      return;
     }
-  }, [userLoading, userCenterId]);
+    fetchData();
+  }, [userLoading, userCenterId, roleAllowed]);
 
   // Lock filter UI to the user's center (CENTER_MANAGER) to prevent confusing/invalid filtering
   useEffect(() => {
@@ -161,24 +183,28 @@ export default function PaymentsPage() {
 
       // Build users map for processedBy
       let usersMap: { [key: string]: string } = {};
-      if (Array.isArray(usersData)) {
-        usersData.forEach((u: any) => { usersMap[u.id] = u.fullname || u.name || u.email || "Unknown"; });
+      const usersArr = asList<any>(usersData);
+      if (usersArr.length > 0) {
+        usersArr.forEach((u: any) => { usersMap[u.id] = u.fullname || u.name || u.email || "Unknown"; });
       }
       setUsers(usersMap);
 
       let studentsMap: { [key: string]: Student } = {};
-      let studentArr: Student[] = Array.isArray(studentsData) ? studentsData : [];
+      let studentArr: Student[] = asList<Student>(studentsData);
       studentArr.forEach(s => { studentsMap[s.id] = s; });
       setStudents(studentsMap);
       setStudentList(studentArr);
 
-      let centersArr: Center[] = Array.isArray(centersData) ? centersData : [];
+      let centersArr: Center[] = asList<Center>(centersData);
       setCenters(centersArr);
 
-      let invoicesArr: Invoice[] = Array.isArray(invoicesData) ? invoicesData : [];
+      // Unfiltered /api/invoices (what org-wide roles call) is a Page; ?centerId= is a List.
+      // Reading only the array form left org-wide roles with no invoice numbers, no invoice
+      // search and an empty invoice dropdown in Record Payment.
+      let invoicesArr: Invoice[] = asList<Invoice>(invoicesData);
       setInvoices(invoicesArr);
 
-      const paymentsArr = Array.isArray(paymentsData) ? paymentsData : [];
+      const paymentsArr = asList<any>(paymentsData);
       const enrichedPayments = paymentsArr.map((p: any) => {
         const paymentCenterId = p.centerId || studentsMap[p.studentId]?.centerId || null;
         return {
@@ -545,6 +571,21 @@ export default function PaymentsPage() {
     }
   };
 
+  if (!userLoading && !roleAllowed) {
+    return (
+      <div className="max-w-xl mx-auto mt-12 bg-white rounded-xl shadow-sm p-8 text-center">
+        <h1 className="text-2xl font-bold text-gray-900 mb-2">Payments</h1>
+        <p className="text-gray-600">
+          Your role does not have access to payments or invoices. If you need it, ask the Chairman or a
+          Super Admin to change your role&apos;s access.
+        </p>
+        <Link href="/dashboard" className="inline-block mt-6 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">
+          Back to dashboard
+        </Link>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Print styles: only print the receipt */}
@@ -861,7 +902,9 @@ export default function PaymentsPage() {
                           {p.status === "COMPLETED" && (
                             <button onClick={() => openRefund(p)} className="p-1 text-orange-600 hover:bg-orange-50 rounded mr-1" title="Refund">💸</button>
                           )}
-                          <button onClick={() => handleDelete(p.id)} className="p-1 text-red-600 hover:bg-red-50 rounded" title="Delete">🗑️</button>
+                          {canDelete && (
+                            <button onClick={() => handleDelete(p.id)} className="p-1 text-red-600 hover:bg-red-50 rounded" title="Delete">🗑️</button>
+                          )}
                         </td>
                       </tr>
                     ))

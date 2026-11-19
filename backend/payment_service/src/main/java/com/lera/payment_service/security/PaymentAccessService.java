@@ -114,9 +114,12 @@ public class PaymentAccessService {
     }
 
     public boolean canViewPayment(AuthUser user, Payment payment) {
-        if (user == null || payment == null || payment.getStudentId() == null) {
+        if (user == null || payment == null) {
             return false;
         }
+        // Staff access is decided by role + centre, NOT by the student: a payment recorded with
+        // no student (the form allows it) used to be refused to everyone, Chairman included, so
+        // it could never be edited or have its status changed.
         if (isPrivilegedStaff(user.getRoleName())) {
             if (isOrgWide(user.getRoleName())) {
                 return true;
@@ -128,7 +131,8 @@ public class PaymentAccessService {
             return jwtCenter != null && Objects.equals(jwtCenter, payment.getCenterId());
         }
         String role = user.getRoleName();
-        if (role == null) {
+        // Families only ever see a payment through its student; one with no student is nobody's.
+        if (role == null || payment.getStudentId() == null) {
             return false;
         }
         if ("PARENT".equalsIgnoreCase(role)) {

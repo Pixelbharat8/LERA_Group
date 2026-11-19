@@ -114,6 +114,58 @@ class PayrollGenerationServiceTest {
         assertEquals(0, r.getTotalAmount().compareTo(new BigDecimal("10100000")));
     }
 
+    /**
+     * Identity's UserDTO emits FLAT centerId / centerName. Generation used to read a nested
+     * "center" object that is never sent, so every record was saved with a null centre and the
+     * centre-scoped payroll list (what a centre manager / accountant sees) never returned it.
+     */
+    @Test
+    void generatedRecord_takesItsCentreFromTheFlatUserFields() {
+        UUID centre = UUID.randomUUID();
+        mockHttp(List.of(Map.of(
+                "id", UUID.randomUUID().toString(), "fullname", "Jo", "roleName", "STAFF",
+                "centerId", centre.toString(), "centerName", "LERA Hai Phong")), "0");
+        TeacherSalaryConfig cfg = TeacherSalaryConfig.builder()
+                .baseSalary(new BigDecimal("8000000")).salaryType("FIXED").build();
+        when(salaryConfigRepository.findByTeacherId(any())).thenReturn(Optional.of(cfg));
+
+        PayrollRecord r = service.generatePayrollForPeriod(req()).get(0);
+
+        assertEquals(centre, r.getCenterId());
+        assertEquals("LERA Hai Phong", r.getCenterName());
+    }
+
+    /** The nested shape is still tolerated, in case a caller or an older identity build sends it. */
+    @Test
+    void generatedRecord_stillAcceptsANestedCentreObject() {
+        UUID centre = UUID.randomUUID();
+        mockHttp(List.of(Map.of(
+                "id", UUID.randomUUID().toString(), "fullname", "Jo", "roleName", "STAFF",
+                "center", Map.of("id", centre.toString(), "name", "LERA Hai Phong"))), "0");
+        TeacherSalaryConfig cfg = TeacherSalaryConfig.builder()
+                .baseSalary(new BigDecimal("8000000")).salaryType("FIXED").build();
+        when(salaryConfigRepository.findByTeacherId(any())).thenReturn(Optional.of(cfg));
+
+        PayrollRecord r = service.generatePayrollForPeriod(req()).get(0);
+
+        assertEquals(centre, r.getCenterId());
+        assertEquals("LERA Hai Phong", r.getCenterName());
+    }
+
+    /** A user with no centre yields a record with no centre — never a guessed one. */
+    @Test
+    void generatedRecord_hasNoCentreWhenTheUserHasNone() {
+        mockHttp(oneStaff("STAFF"), "0");
+        TeacherSalaryConfig cfg = TeacherSalaryConfig.builder()
+                .baseSalary(new BigDecimal("8000000")).salaryType("FIXED").build();
+        when(salaryConfigRepository.findByTeacherId(any())).thenReturn(Optional.of(cfg));
+
+        PayrollRecord r = service.generatePayrollForPeriod(req()).get(0);
+
+        assertNull(r.getCenterId());
+        assertNull(r.getCenterName());
+    }
+
     @Test
     void noStaff_generatesNothing() {
         when(restTemplate.exchange(anyString(), eq(HttpMethod.GET), any(), any(ParameterizedTypeReference.class)))

@@ -56,11 +56,26 @@ public class PayrollService {
     }
 
     public Map<String, Object> getStats() {
+        return getStats(null);
+    }
+
+    /**
+     * Payroll stats, for one centre when {@code centerId} is given and org-wide when it is null.
+     * {@code totalPayroll} is the sum of PAID records only (money actually paid out).
+     */
+    public Map<String, Object> getStats(UUID centerId) {
         Map<String, Object> stats = new HashMap<>();
-        stats.put("totalPayroll", payrollRepository.getTotalPayroll());
-        stats.put("pendingCount", payrollRepository.countByStatus("PENDING"));
-        stats.put("approvedCount", payrollRepository.countByStatus("APPROVED"));
-        stats.put("paidCount", payrollRepository.countByStatus("PAID"));
+        if (centerId == null) {
+            stats.put("totalPayroll", payrollRepository.getTotalPayroll());
+            stats.put("pendingCount", payrollRepository.countByStatus("PENDING"));
+            stats.put("approvedCount", payrollRepository.countByStatus("APPROVED"));
+            stats.put("paidCount", payrollRepository.countByStatus("PAID"));
+        } else {
+            stats.put("totalPayroll", payrollRepository.getTotalPayrollByCenter(centerId));
+            stats.put("pendingCount", payrollRepository.countByStatusAndCenterId("PENDING", centerId));
+            stats.put("approvedCount", payrollRepository.countByStatusAndCenterId("APPROVED", centerId));
+            stats.put("paidCount", payrollRepository.countByStatusAndCenterId("PAID", centerId));
+        }
         return stats;
     }
 

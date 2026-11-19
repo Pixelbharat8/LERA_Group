@@ -12,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -81,6 +82,10 @@ public class PayrollGenerationService {
      * - Attendance Service (teaching hours from teacher_sessions)
      * - TeacherSalaryConfig (per-staff salary rates)
      */
+    // Evict the cached payroll lists (PayrollService caches 'all' / per-centre / per-teacher for
+    // 10 minutes) — generation writes through the repository, so without this the list kept
+    // showing the pre-generation rows.
+    @CacheEvict(value = "payroll", allEntries = true)
     @Transactional
     public List<PayrollRecord> generatePayrollForPeriod(GeneratePayrollRequest request) {
         LocalDate periodStart = LocalDate.parse(request.getPayPeriodStart());
@@ -100,18 +105,15 @@ public class PayrollGenerationService {
             String staffName = (String) staffMember.getOrDefault("fullname", "Unknown");
             String roleName = (String) staffMember.getOrDefault("roleName", "STAFF");
             
-            // Get center information
-            String centerName = null;
-            UUID centerId = null;
-            Object centerObj = staffMember.get("center");
-            if (centerObj instanceof Map) {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> center = (Map<String, Object>) centerObj;
-                centerName = (String) center.get("name");
-                Object centerIdObj = center.get("id");
-                if (centerIdObj != null) {
-                    centerId = UUID.fromString((String) centerIdObj);
-                }
+            // Centre. Identity's UserDTO emits FLAT centerId / centerName; this used to read a
+            // nested "center" object that identity never sends, so every generated record was
+            // saved with a null centre and the centre-scoped list never returned it. The nested
+            // shape is still tolerated as a fallback.
+            UUID centerId = toUuid(staffMember.get("centerId"));
+            String centerName = toText(staffMember.get("centerName"));
+            if (staffMember.get("center") instanceof Map<?, ?> center) {
+                if (centerId == null) centerId = toUuid(center.get("id"));
+                if (centerName == null) centerName = toText(center.get("name"));
             }
 
             // 2. Salary config (per employee — keyed by staff id, works for ANY role).
@@ -203,6 +205,20 @@ public class PayrollGenerationService {
         return generated;
     }
     
+    private static String toText(Object value) {
+        return value instanceof String str && !str.isBlank() ? str : null;
+    }
+
+    private static UUID toUuid(Object value) {
+        if (value instanceof UUID u) return u;
+        if (value == null) return null;
+        try {
+            return UUID.fromString(value.toString());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
     /**
      * Get default salary configuration if teacher doesn't have one
      */

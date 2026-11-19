@@ -6,9 +6,11 @@ import Cookies from "js-cookie";
 import { hasAuthSession } from "@/lib/api";
 
 // Payroll Panel Access Control Layout
-// Only high-level admins and HR/Finance staff can access payroll
+// Matches what the payroll service lets through for this page (list + generate):
+// org-wide admins, CENTER_MANAGER and ACCOUNTANT. "HR" and "FINANCE" used to be listed here but
+// the backend rejects every payroll call from them, so they got a page that could only 403.
 
-const ALLOWED_ROLES = ["CHAIRMAN", "CEO", "DIRECTOR", "SUPER_ADMIN", "SUPERADMIN", "CENTER_MANAGER", "HR", "ACCOUNTANT", "FINANCE"];
+const ALLOWED_ROLES = ["CHAIRMAN", "CEO", "DIRECTOR", "SUPER_ADMIN", "SUPERADMIN", "CENTER_MANAGER", "ACCOUNTANT"];
 
 export default function PayrollLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();

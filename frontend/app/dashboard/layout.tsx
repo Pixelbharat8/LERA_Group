@@ -859,16 +859,8 @@ function DashboardContent({ children }: { children: React.ReactNode }) {
           { name: t("approvals"), href: "/dashboard/center-admin/attendance/approvals" },
         ],
       },
-      {
-        name: `💰 ${t("finance")}`,
-        icon: "💰",
-        roles: ["CENTER_ADMIN"],
-        permission: "payments" as const,
-        children: [
-          { name: `💳 ${t("payments")}`, href: "/dashboard/payments" },
-          { name: `📄 ${t("invoices")}`, href: "/dashboard/finance/invoices" },
-        ],
-      },
+      // No Finance section: the payment service refuses CENTER_ADMIN on every payment and
+      // invoice call, so the Payments / Invoices links led to pages that could only 403.
     ] : []),
 
     // ===== CENTER MANAGER PANEL =====

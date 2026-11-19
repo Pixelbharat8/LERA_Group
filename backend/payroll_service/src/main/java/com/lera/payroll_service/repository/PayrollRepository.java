@@ -3,6 +3,7 @@ package com.lera.payroll_service.repository;
 import com.lera.payroll_service.entity.PayrollRecord;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
@@ -31,6 +32,12 @@ public interface PayrollRepository extends JpaRepository<PayrollRecord, UUID> {
     @Query("SELECT COUNT(p) FROM PayrollRecord p WHERE p.status = :status")
     long countByStatus(String status);
     
+    /** Centre-scoped counterparts of the two stats queries above. */
+    @Query("SELECT COALESCE(SUM(p.totalAmount), 0) FROM PayrollRecord p WHERE p.status = 'PAID' AND p.centerId = :centerId")
+    BigDecimal getTotalPayrollByCenter(@Param("centerId") UUID centerId);
+
+    long countByStatusAndCenterId(String status, UUID centerId);
+
     List<PayrollRecord> findAllByOrderByCreatedAtDesc();
 
     /**

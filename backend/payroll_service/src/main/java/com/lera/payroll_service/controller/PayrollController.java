@@ -115,7 +115,12 @@ public class PayrollController {
             @RequestParam(required = false) UUID centerId,
             @AuthenticationPrincipal AuthUser authUser) {
         authz.assertPayrollManagement(authUser);
-        return ResponseEntity.ok(payrollService.getStats());
+        // Same centre scope as the list above: a centre-scoped caller gets their own centre's
+        // figures (and is refused another centre's); an org-wide caller gets the centre they
+        // asked for, or everything. centerId used to be declared and ignored, so a centre
+        // manager saw org-wide totals above a centre-scoped table.
+        UUID effCenter = authz.effectiveQueryCenterId(authUser, centerId);
+        return ResponseEntity.ok(payrollService.getStats(effCenter));
     }
 
     @PostMapping

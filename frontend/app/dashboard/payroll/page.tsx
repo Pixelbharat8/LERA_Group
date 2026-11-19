@@ -36,12 +36,19 @@ type PayrollStats = {
   paidCount?: number;
 };
 
+// PUT /api/payroll/{id}/approve and /pay are restricted to these roles by the payroll service.
+// CENTER_MANAGER and ACCOUNTANT can list and generate but not approve or pay, so they must not
+// be offered buttons that can only answer 403.
+const APPROVER_ROLES = ["CHAIRMAN", "SUPER_ADMIN", "SUPERADMIN", "CEO", "DIRECTOR"];
+
 function toIsoDate(d: Date) {
   return d.toISOString().slice(0, 10);
 }
 
 export default function PayrollPage() {
-  const { centerId: userCenterId, shouldFilterByCenter, loading: userLoading } = useUserCenter();
+  const { centerId: userCenterId, shouldFilterByCenter, userRole, loading: userLoading } = useUserCenter();
+  // Same role source as the payroll layout: userData.roleName, else the actualRole cookie.
+  const canApproveAndPay = APPROVER_ROLES.includes((userRole || Cookies.get("actualRole") || "").toUpperCase());
   const [payroll, setPayroll] = useState<PayrollRecord[]>([]);
   const [stats, setStats] = useState<PayrollStats>({});
   const [loading, setLoading] = useState(true);
@@ -89,7 +96,11 @@ export default function PayrollPage() {
 
   const fetchStats = async () => {
     try {
-      const data = await apiFetch("/api/payroll/stats").catch(() => ({}));
+      // Same centre scope as the table above (the backend also enforces it from the JWT).
+      const url = shouldFilterByCenter && userCenterId
+        ? `/api/payroll/stats?centerId=${encodeURIComponent(userCenterId)}`
+        : "/api/payroll/stats";
+      const data = await apiFetch(url).catch(() => ({}));
       setStats(data || {});
     } catch {
       // ignore
@@ -126,7 +137,13 @@ export default function PayrollPage() {
         body: JSON.stringify(payload),
       });
 
-      window.alert(`✅ Successfully generated payroll for ${generated.length || 0} teachers!`);
+      // Staff with no salary configuration are skipped by the backend, so the count can be 0.
+      const count = Array.isArray(generated) ? generated.length : 0;
+      window.alert(
+        count > 0
+          ? `✅ Payroll generated for ${count} staff member${count === 1 ? "" : "s"}.`
+          : "No payroll records were generated. Staff need a salary configuration before payroll can be generated for them."
+      );
       setShowGenerateModal(false);
       await fetchAll();
     } catch (e: any) {
@@ -233,7 +250,7 @@ export default function PayrollPage() {
               <p className="text-2xl font-bold text-gray-900">
                 {typeof stats.totalPayroll === "number" ? `${Number(stats.totalPayroll).toLocaleString()} ₫` : "-"}
               </p>
-              <p className="text-sm text-gray-500">Total Payroll</p>
+              <p className="text-sm text-gray-500">Total Paid Out</p>
             </div>
           </div>
         </div>
@@ -325,7 +342,7 @@ export default function PayrollPage() {
                       </td>
                       <td className="px-6 py-4">
                         <div className="flex gap-2">
-                          {p.status === "PENDING" && (
+                          {p.status === "PENDING" && canApproveAndPay && (
                             <button
                               onClick={() => approvePayroll(p.id)}
                               className="px-3 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-700"
@@ -333,7 +350,13 @@ export default function PayrollPage() {
                               Approve
                             </button>
                           )}
-                          {p.status === "APPROVED" && (
+                          {p.status === "PENDING" && !canApproveAndPay && (
+                            <span className="text-xs text-gray-400">Awaiting approval</span>
+                          )}
+                          {p.status === "APPROVED" && !canApproveAndPay && (
+                            <span className="text-xs text-gray-400">Awaiting payment</span>
+                          )}
+                          {p.status === "APPROVED" && canApproveAndPay && (
                             <button
                               onClick={() => markAsPaid(p.id)}
                               className="px-3 py-1 text-xs bg-green-600 text-white rounded hover:bg-green-700"

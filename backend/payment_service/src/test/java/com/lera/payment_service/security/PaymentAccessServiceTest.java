@@ -61,4 +61,42 @@ class PaymentAccessServiceTest {
         p.setStudentId(studentEntity);
         assertFalse(service.canViewPayment(parent, p));
     }
+
+    // --- A payment recorded with no student (the Record Payment form allows it) ---
+
+    private Payment noStudentPayment(UUID center) {
+        Payment p = new Payment();
+        p.setCenterId(center);
+        return p;
+    }
+
+    @Test
+    void canViewPayment_noStudent_orgWideRolesStillManageIt() {
+        for (String role : new String[] {"CHAIRMAN", "SUPER_ADMIN", "CEO", "DIRECTOR"}) {
+            AuthUser u = AuthUser.builder().userId(UUID.randomUUID()).roleName(role).build();
+            assertTrue(service.canViewPayment(u, noStudentPayment(centerA)), role);
+            assertTrue(service.canViewPayment(u, noStudentPayment(null)), role + " / no centre");
+        }
+    }
+
+    @Test
+    void canViewPayment_noStudent_centreStaffOnlyForTheirOwnCentre() {
+        UUID centerB = UUID.fromString("eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee");
+        for (String role : new String[] {"CENTER_MANAGER", "ACCOUNTANT"}) {
+            AuthUser u = AuthUser.builder().userId(UUID.randomUUID()).roleName(role).centerId(centerA).build();
+            assertTrue(service.canViewPayment(u, noStudentPayment(centerA)), role);
+            assertFalse(service.canViewPayment(u, noStudentPayment(centerB)), role + " / other centre");
+            assertFalse(service.canViewPayment(u, noStudentPayment(null)), role + " / payment has no centre");
+        }
+    }
+
+    @Test
+    void canViewPayment_noStudent_neverVisibleToFamiliesOrOtherRoles() {
+        for (String role : new String[] {"PARENT", "STUDENT", "TEACHER", "CENTER_ADMIN"}) {
+            AuthUser u = AuthUser.builder().userId(UUID.randomUUID()).roleName(role).centerId(centerA).build();
+            assertFalse(service.canViewPayment(u, noStudentPayment(centerA)), role);
+        }
+        // No lookup is attempted for a payment that has no student to look up.
+        org.mockito.Mockito.verifyNoInteractions(jdbcTemplate);
+    }
 }

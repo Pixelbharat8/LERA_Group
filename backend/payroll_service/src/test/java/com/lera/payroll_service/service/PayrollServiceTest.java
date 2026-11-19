@@ -91,6 +91,25 @@ class PayrollServiceTest {
         assertEquals(1, result.size());
     }
 
+    /** A centre id scopes every figure to that centre — the org-wide queries must not be used. */
+    @Test
+    void getStats_forACentre_usesOnlyCentreScopedQueries() {
+        UUID centre = UUID.randomUUID();
+        when(payrollRepository.getTotalPayrollByCenter(centre)).thenReturn(new BigDecimal("7000000"));
+        when(payrollRepository.countByStatusAndCenterId("PENDING", centre)).thenReturn(2L);
+        when(payrollRepository.countByStatusAndCenterId("APPROVED", centre)).thenReturn(1L);
+        when(payrollRepository.countByStatusAndCenterId("PAID", centre)).thenReturn(4L);
+
+        Map<String, Object> stats = payrollService.getStats(centre);
+
+        assertEquals(new BigDecimal("7000000"), stats.get("totalPayroll"));
+        assertEquals(2L, stats.get("pendingCount"));
+        assertEquals(1L, stats.get("approvedCount"));
+        assertEquals(4L, stats.get("paidCount"));
+        verify(payrollRepository, never()).getTotalPayroll();
+        verify(payrollRepository, never()).countByStatus(any());
+    }
+
     @Test
     void getStats_shouldReturnStatistics() {
         when(payrollRepository.getTotalPayroll()).thenReturn(new BigDecimal("50000000"));
