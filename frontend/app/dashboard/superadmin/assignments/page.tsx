@@ -4,6 +4,7 @@ import { apiFetch } from "../../../../lib/api";
 import { exportToCsv, datedFilename } from "../../../../lib/export-csv";
 import { buildCenterFilterUrl } from "../../../../lib/center-filter";
 import { useUserCenter } from "../../../hooks/useUserCenter";
+import { localDay } from "../../../../lib/local-time";
 
 interface Assignment {
   id: number;
@@ -110,7 +111,7 @@ export default function AssignmentManagement() {
       } else {
         await apiFetch("/api/assignments", {
           method: "POST",
-          body: JSON.stringify({ ...payload, createdBy, assignedDate: new Date().toISOString().split('T')[0] }),
+          body: JSON.stringify({ ...payload, createdBy, assignedDate: localDay() }),
         });
       }
       setShowModal(false);

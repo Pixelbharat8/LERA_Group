@@ -41,8 +41,12 @@ public class PaymentReminderScheduler {
         this.notificationClient = notificationClient;
     }
 
-    /** Daily after the overdue sweep. */
-    @Scheduled(cron = "${lera.scheduling.payment-reminders.cron:0 30 2 * * ?}")
+    /**
+     * Daily at 09:30 server time, after the 02:00 overdue sweep. Servers run on Vietnam time (TZ
+     * in compose and the AWS template); the old 02:30 was 09:30 Vietnam only while they ran UTC,
+     * and would now message parents in the middle of the night.
+     */
+    @Scheduled(cron = "${lera.scheduling.payment-reminders.cron:0 30 9 * * ?}")
     public void scheduledRun() {
         int sent = runReminders();
         log.info("Payment reminder run: {} reminder(s) sent", sent);

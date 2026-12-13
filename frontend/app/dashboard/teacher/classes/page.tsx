@@ -9,6 +9,7 @@ import {
   loadScopedClasses,
   resolveMyTeacherId,
 } from "../../../../lib/teacher-context";
+import { localDay } from "../../../../lib/local-time";
 
 interface Class {
   id: string;
@@ -103,7 +104,7 @@ export default function TeacherClassesPage() {
         return;
       }
       const mapped = await loadScopedClasses("teacher", teacherEntityId);
-      const today = new Date().toISOString().split("T")[0];
+      const today = localDay();
       // Pull today's sessions per class so "attendance pending" is REAL, not static.
       const sessionLists = await Promise.all(
         mapped.map((c) =>

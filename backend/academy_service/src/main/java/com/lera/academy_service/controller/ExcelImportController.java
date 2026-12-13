@@ -34,6 +34,7 @@ public class ExcelImportController {
     
     private final StudentRepository studentRepository;
     private final TeacherRepository teacherRepository;
+    private final com.lera.academy_service.security.AcademyAuthorizationService authz;
     private final RestTemplate restTemplate;
     
     /**
@@ -91,6 +92,7 @@ public class ExcelImportController {
                 
                 try {
                     Student student = parseStudentRow(row);
+                    student.setCenterId(authz.resolveWriteCenter(student.getCenterId()));
                     
                     // Generate student code
                     student.setStudentCode(generateStudentCode());
@@ -236,6 +238,9 @@ public class ExcelImportController {
                 
                 try {
                     Teacher teacher = parseTeacherRow(row);
+                    // The centre column is typed by whoever filled the sheet. Hold it to the
+                    // importer's own centre unless they are org-wide (a refusal lands in errors).
+                    teacher.setCenterId(authz.resolveWriteCenter(teacher.getCenterId()));
                     
                     // Generate teacher code
                     teacher.setTeacherCode(generateTeacherCode());

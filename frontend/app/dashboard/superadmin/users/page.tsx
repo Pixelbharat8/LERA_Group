@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { apiFetch } from "../../../../lib/api";
 import { useUserCenter, buildCenterFilterUrl } from "../../../hooks/useUserCenter";
+import { localDay } from "../../../../lib/local-time";
 
 interface User {
   id: string;
@@ -73,7 +74,7 @@ export default function UsersPage() {
     newRole: "",
     newSalary: "",
     newHourlyRate: "",
-    effectiveDate: new Date().toISOString().substring(0, 10),
+    effectiveDate: localDay(),
     reason: "",
     offerLetterNote: ""
   });
@@ -284,7 +285,7 @@ export default function UsersPage() {
       newRole: user.roleName,
       newSalary: salary2,
       newHourlyRate: hourlyRate2,
-      effectiveDate: new Date().toISOString().substring(0, 10),
+      effectiveDate: localDay(),
       reason: "",
       offerLetterNote: ""
     });

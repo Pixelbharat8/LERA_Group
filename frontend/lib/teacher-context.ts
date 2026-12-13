@@ -1,4 +1,5 @@
 import { apiFetch } from "./api";
+import { localDay } from "./local-time";
 
 export type TeacherRow = {
   id: string;
@@ -215,7 +216,7 @@ export async function countStudentsInClasses(classIds: string[]): Promise<number
 
 export async function countTodaySessionsForClasses(classIds: string[]): Promise<number> {
   if (classIds.length === 0) return 0;
-  const today = new Date().toISOString().split("T")[0];
+  const today = localDay();
   const lists = await Promise.all(
     classIds.map((id) =>
       apiFetch(`/api/class-sessions?classId=${id}`).catch(() => [])

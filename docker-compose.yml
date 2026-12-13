@@ -71,7 +71,9 @@ services:
       POSTGRES_USER: ${DB_USER:-lera}
       POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
       POSTGRES_DB: ${DB_NAME:-lera}
-      # Same zone as the services, so SQL-side NOW()/CURRENT_DATE defaults agree with the JVM.
+      # Same zone as the services, for psql sessions and tools. The apps do not depend on it:
+      # the JDBC driver sets each session's zone from the JVM. Read at initdb, so it only takes
+      # effect on a fresh data volume.
       TZ: ${LERA_TZ:-Asia/Ho_Chi_Minh}
       PGTZ: ${LERA_TZ:-Asia/Ho_Chi_Minh}
     ports:

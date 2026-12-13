@@ -12,6 +12,7 @@ import {
   resolveMyTeacherId,
 } from "../../../lib/teacher-context";
 import { useLanguage } from "../../context/LanguageContext";
+import { localDay } from "../../../lib/local-time";
 
 function statusBadge(status: string): {
   label: string;
@@ -71,7 +72,7 @@ export default function TeacherDashboard() {
         ? await loadScopedClasses("teacher", teacherEntityId)
         : [];
       const classIds = classes.map((c) => c.id);
-      const today = new Date().toISOString().split("T")[0];
+      const today = localDay();
 
       const [studentCount, todaySessionCount, sessionLists] = await Promise.all([
         countStudentsInClasses(classIds),

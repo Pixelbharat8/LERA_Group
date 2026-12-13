@@ -105,6 +105,60 @@ class TeacherUpdateCentreScopeTest {
                 .isEqualTo(HttpStatus.NOT_FOUND);
     }
 
+    @Test
+    void managerWithNoCentreInTokenCannotEditAnyTeacher() {
+        login("CENTER_MANAGER", null);
+
+        assertThatThrownBy(() -> controller.updateTeacher(teacherId, new Teacher()))
+                .isInstanceOf(ResponseStatusException.class);
+        verify(teacherService, never()).update(any(), any());
+    }
+
+    @Test
+    void centreManagerCannotCreateATeacherInAnotherCentre() {
+        login("CENTER_MANAGER", centreA);
+        Teacher body = new Teacher();
+        body.setCenterId(centreB);
+
+        assertThatThrownBy(() -> controller.createTeacher(body))
+                .isInstanceOf(ResponseStatusException.class);
+        verify(teacherService, never()).create(any());
+    }
+
+    @Test
+    void centreManagersNewTeacherLandsInTheirOwnCentreWhenNoneIsGiven() {
+        login("CENTER_MANAGER", centreA);
+        Teacher body = new Teacher();
+        when(teacherService.create(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        Teacher created = controller.createTeacher(body).getBody();
+
+        assertThat(created.getCenterId()).isEqualTo(centreA);
+    }
+
+    @Test
+    void bulkCreateIsRefusedWholeWhenOneRowNamesAnotherCentre() {
+        login("CENTER_MANAGER", centreA);
+        Teacher own = new Teacher();
+        own.setCenterId(centreA);
+        Teacher other = new Teacher();
+        other.setCenterId(centreB);
+
+        assertThatThrownBy(() -> controller.createTeachersBulk(List.of(own, other)))
+                .isInstanceOf(ResponseStatusException.class);
+        verify(teacherService, never()).create(any());
+    }
+
+    @Test
+    void chairmanCreatesInWhicheverCentreIsRequested() {
+        login("CHAIRMAN", null);
+        Teacher body = new Teacher();
+        body.setCenterId(centreB);
+        when(teacherService.create(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThat(controller.createTeacher(body).getBody().getCenterId()).isEqualTo(centreB);
+    }
+
     private static void login(String role, UUID centreId) {
         AuthUser u = AuthUser.builder()
                 .userId(UUID.randomUUID()).centerId(centreId).roleName(role).email("t@t").build();

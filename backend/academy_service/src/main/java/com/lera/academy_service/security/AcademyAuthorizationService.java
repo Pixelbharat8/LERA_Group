@@ -70,12 +70,41 @@ public class AcademyAuthorizationService {
     /**
      * Write guard for a single centre-owned record (e.g. editing a teacher). Role alone is not
      * enough: a centre manager or academic manager bound to one centre must not change another
-     * centre's record. Same rule as the read path above; throws 403 otherwise.
+     * centre's record. Stricter than the read rule above on purpose: a non-org-wide caller whose
+     * token carries no centre is refused rather than waved through, because these writes include
+     * pay data. Throws 403 otherwise.
      */
     public void assertStaffCanAccessCenter(UUID entityCenterId) {
-        if (!staffCanAccessCenter(entityCenterId)) {
+        if (isOrgWide()) {
+            return;
+        }
+        UUID jwtCenter = CurrentUser.get().map(AuthUser::getCenterId).orElse(null);
+        if (jwtCenter == null) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Your account is not assigned to a center");
+        }
+        if (!jwtCenter.equals(entityCenterId)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This record belongs to another center");
         }
+    }
+
+    /**
+     * The centre a NEW centre-owned record may be created in. Org-wide roles choose freely (the
+     * requested value is returned as is, null included). Anyone else creates in their own centre
+     * only: a missing value is filled from the token, a different one is refused. The centre in a
+     * request body or an import sheet is never trusted on its own.
+     */
+    public UUID resolveWriteCenter(UUID requestedCenterId) {
+        if (isOrgWide()) {
+            return requestedCenterId;
+        }
+        UUID jwtCenter = CurrentUser.get().map(AuthUser::getCenterId).orElse(null);
+        if (jwtCenter == null) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Your account is not assigned to a center");
+        }
+        if (requestedCenterId != null && !jwtCenter.equals(requestedCenterId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Cannot create records in another center");
+        }
+        return jwtCenter;
     }
 
     /**

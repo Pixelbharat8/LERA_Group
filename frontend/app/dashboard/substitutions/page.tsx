@@ -4,6 +4,7 @@ import { useEffect, useState, useMemo } from "react";
 import Link from "next/link";
 import { apiFetch } from "@/lib/api";
 import { useUserCenter, buildCenterFilterUrl } from "../../hooks/useUserCenter";
+import { localDay } from "../../../lib/local-time";
 
 interface Session {
   id: string; classId: string; teacherId: string; substituteTeacherId: string | null;
@@ -12,7 +13,7 @@ interface Session {
 
 export default function SubstitutionsPage() {
   const { centerId, shouldFilterByCenter, loading: userLoading } = useUserCenter();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   const [date, setDate] = useState(today);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [classNames, setClassNames] = useState<Record<string, string>>({});

@@ -174,6 +174,8 @@ public class TeacherController {
     @PostMapping
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','CHAIRMAN','CEO','DIRECTOR','CENTER_MANAGER','ACADEMIC_MANAGER')")
     public ResponseEntity<Teacher> createTeacher(@Valid @RequestBody Teacher teacher) {
+        // Before anything is provisioned: a centre-bound manager creates in their own centre only.
+        teacher.setCenterId(authz.resolveWriteCenter(teacher.getCenterId()));
         // Provision a TEACHER login exactly as /teachers/bulk already does. Without this a teacher
         // added one at a time through the admin UI got a profile with NO user account and could
         // never sign in — and nothing said so. The bulk importer had this from the start; the
@@ -188,6 +190,9 @@ public class TeacherController {
     @PostMapping("/bulk")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','CHAIRMAN','CEO','DIRECTOR','CENTER_MANAGER')")
     public ResponseEntity<List<Teacher>> createTeachersBulk(@Valid @RequestBody List<Teacher> teachers) {
+        // Check every row first, so a sheet naming another centre is refused whole instead of
+        // half-imported with logins already provisioned.
+        teachers.forEach(t -> t.setCenterId(authz.resolveWriteCenter(t.getCenterId())));
         List<Teacher> saved = new ArrayList<>();
         teachers.forEach(t -> {
             // Auto-provision a TEACHER login from the import's email + name, and link it via userId,

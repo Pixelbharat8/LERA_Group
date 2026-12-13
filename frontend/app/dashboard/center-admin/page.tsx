@@ -5,6 +5,7 @@ import Link from "next/link";
 import Cookies from "js-cookie";
 import { apiFetch } from "../../../lib/api";
 import { useLanguage } from "../../context/LanguageContext";
+import { localDay } from "../../../lib/local-time";
 
 interface DashboardStats {
   totalStudents: number;
@@ -142,7 +143,7 @@ export default function CenterAdminDashboard() {
         ])
       );
       const classById = new Map(classesArr.map((c: any) => [String(c.id), c]));
-      const today = new Date().toISOString().split("T")[0];
+      const today = localDay();
       const sessionLists = await Promise.all(
         classesArr.map((c: any) => apiFetch(`/api/class-sessions?classId=${c.id}`).catch(() => []))
       );
