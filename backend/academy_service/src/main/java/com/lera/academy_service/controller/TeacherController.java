@@ -203,6 +203,13 @@ public class TeacherController {
     @PutMapping("/{id}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','CHAIRMAN','CEO','DIRECTOR','CENTER_MANAGER','ACADEMIC_MANAGER')")
     public ResponseEntity<Teacher> updateTeacher(@PathVariable UUID id, @Valid @RequestBody Teacher teacherDetails) {
+        // The role list above admits centre-bound managers, and this edit includes the hourly rate
+        // (it feeds pay). Without a centre check any centre's manager could edit any teacher.
+        Optional<Teacher> target = teacherService.findById(id);
+        if (target.isEmpty()) {
+            return ResponseEntity.notFound().build();
+        }
+        authz.assertStaffCanAccessCenter(target.get().getCenterId());
         return teacherService.update(id, teacherDetails)
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.notFound().build());

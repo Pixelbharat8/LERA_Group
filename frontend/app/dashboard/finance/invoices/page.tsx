@@ -5,6 +5,7 @@ import Link from "next/link";
 import { apiFetch } from "../../../../lib/api";
 import ExportMenu from "../../../components/ExportMenu";
 import { useUserCenter, buildCenterFilterUrl } from "../../../hooks/useUserCenter";
+import { localDateTime } from "../../../../lib/local-time";
 
 interface Invoice {
   id: string;
@@ -303,7 +304,7 @@ export default function InvoicesPage() {
         method: "PUT",
         body: JSON.stringify({
           status: newStatus,
-          paidAt: newStatus === "PAID" ? new Date().toISOString() : null
+          paidAt: newStatus === "PAID" ? localDateTime() : null
         })
       });
 

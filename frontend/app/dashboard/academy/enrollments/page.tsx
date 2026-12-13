@@ -5,6 +5,7 @@ import Link from "next/link";
 import { apiFetch } from "../../../../lib/api";
 import ExportMenu from "../../../components/ExportMenu";
 import { useUserCenter, buildCenterFilterUrl } from "../../../hooks/useUserCenter";
+import { localDay } from "../../../../lib/local-time";
 
 interface Enrollment {
   id: string;
@@ -97,7 +98,7 @@ export default function EnrollmentsPage() {
         method: "POST",
         body: JSON.stringify({
           ...formData,
-          enrollmentDate: new Date().toISOString(),
+          enrollmentDate: localDay(),
           status: "ACTIVE"
         })
       });

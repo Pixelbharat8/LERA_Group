@@ -68,6 +68,17 @@ public class AcademyAuthorizationService {
     }
 
     /**
+     * Write guard for a single centre-owned record (e.g. editing a teacher). Role alone is not
+     * enough: a centre manager or academic manager bound to one centre must not change another
+     * centre's record. Same rule as the read path above; throws 403 otherwise.
+     */
+    public void assertStaffCanAccessCenter(UUID entityCenterId) {
+        if (!staffCanAccessCenter(entityCenterId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This record belongs to another center");
+        }
+    }
+
+    /**
      * List endpoints: org-wide may omit {@code centerId}; center-bound staff use JWT center;
      * other staff must pass an explicit {@code centerId} they are allowed to access.
      */

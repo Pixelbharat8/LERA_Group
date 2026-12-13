@@ -5,6 +5,7 @@ import Link from "next/link";
 import { apiFetch } from "../../../../lib/api";
 import { loadExamResultsForClassIds, loadExamsForClassIds } from "../../../../lib/exam-data";
 import { loadScopedClasses, resolveMyTeacherId } from "../../../../lib/teacher-context";
+import { localDateTime } from "../../../../lib/local-time";
 type Student = {
   id: string;
   fullname?: string;
@@ -332,7 +333,7 @@ export default function TeacherGradesPage() {
         status: "GRADED",
         // No gradedBy: the backend records the logged-in user as the grader. This page only
         // knows the teachers.id, which is not a user id, so the grader's name never resolved.
-        gradedAt: new Date().toISOString()
+        gradedAt: localDateTime()
       };
 
       if (editingResult) {

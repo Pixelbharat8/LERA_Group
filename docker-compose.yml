@@ -41,6 +41,10 @@ x-service-urls: &service-urls
   AI_GATEWAY_URL: http://ai-gateway:8087
   RULE_ENGINE_URL: http://rule-engine:8088
   SOCIAL_MEDIA_SERVICE_URL: http://social-media-service:8089
+  # The school runs on Vietnam time. Without this the JVM stamps LocalDateTime.now() in UTC, so
+  # attendance marked before 07:00 files under the previous day and every server-stamped time
+  # displays seven hours early. Rides on this anchor because every backend merges it.
+  TZ: ${LERA_TZ:-Asia/Ho_Chi_Minh}
 
 # Common bits every backend service shares.
 x-backend: &backend-common
@@ -67,6 +71,9 @@ services:
       POSTGRES_USER: ${DB_USER:-lera}
       POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
       POSTGRES_DB: ${DB_NAME:-lera}
+      # Same zone as the services, so SQL-side NOW()/CURRENT_DATE defaults agree with the JVM.
+      TZ: ${LERA_TZ:-Asia/Ho_Chi_Minh}
+      PGTZ: ${LERA_TZ:-Asia/Ho_Chi_Minh}
     ports:
       - "5432:5432"
     volumes:

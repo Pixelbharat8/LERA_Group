@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { useLanguage } from "../../context/LanguageContext";
 import { apiFetch } from "@/lib/api";
+import { localDateTime } from "../../../lib/local-time";
 
 interface TabConfig {
   id: string;
@@ -62,7 +63,7 @@ export default function ChairmanDashboard() {
         apiFetch("/api/students").catch(() => null),
         apiFetch("/api/enrollments").catch(() => null),
         apiFetch("/api/payments").catch(() => null),
-        apiFetch("/api/activity-logs/date-range?start=" + new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString() + "&end=" + new Date().toISOString()).catch(() => null),
+        apiFetch("/api/activity-logs/date-range?start=" + localDateTime(new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)) + "&end=" + localDateTime()).catch(() => null),
         apiFetch("/api/approvals/pending").catch(() => null),
       ]);
 

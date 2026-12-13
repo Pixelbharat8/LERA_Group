@@ -890,6 +890,8 @@ Resources:
           Environment:
             - Name: SPRING_PROFILES_ACTIVE
               Value: prod
+            - Name: TZ
+              Value: Asia/Ho_Chi_Minh
             - Name: SPRING_FLYWAY_ENABLED
               Value: !Ref FlywayEnabled
             - Name: DB_HOST
@@ -992,6 +994,8 @@ Resources:
           Environment:
             - Name: SPRING_PROFILES_ACTIVE
               Value: prod
+            - Name: TZ
+              Value: Asia/Ho_Chi_Minh
             - Name: SPRING_FLYWAY_ENABLED
               Value: !Ref FlywayEnabled
             - Name: DB_HOST
@@ -1090,6 +1094,8 @@ Resources:
                 - !Sub https://${CloudFrontDistribution.DomainName}/api/public/payment/vnpay-return
             - Name: SPRING_PROFILES_ACTIVE
               Value: prod
+            - Name: TZ
+              Value: Asia/Ho_Chi_Minh
             - Name: SPRING_FLYWAY_ENABLED
               Value: !Ref FlywayEnabled
             - Name: DB_HOST
@@ -1182,6 +1188,8 @@ Resources:
           Environment:
             - Name: SPRING_PROFILES_ACTIVE
               Value: prod
+            - Name: TZ
+              Value: Asia/Ho_Chi_Minh
             - Name: SPRING_FLYWAY_ENABLED
               Value: !Ref FlywayEnabled
             - Name: DB_HOST
@@ -1267,6 +1275,8 @@ Resources:
           Environment:
             - Name: SPRING_PROFILES_ACTIVE
               Value: prod
+            - Name: TZ
+              Value: Asia/Ho_Chi_Minh
             - Name: SPRING_FLYWAY_ENABLED
               Value: !Ref FlywayEnabled
             - Name: DB_HOST
@@ -1376,6 +1386,8 @@ Resources:
               Value: !Ref FcmServiceAccountPath
             - Name: SPRING_PROFILES_ACTIVE
               Value: prod
+            - Name: TZ
+              Value: Asia/Ho_Chi_Minh
             - Name: SPRING_FLYWAY_ENABLED
               Value: !Ref FlywayEnabled
             - Name: DB_HOST
@@ -1470,6 +1482,8 @@ Resources:
           Environment:
             - Name: SPRING_PROFILES_ACTIVE
               Value: prod
+            - Name: TZ
+              Value: Asia/Ho_Chi_Minh
             - Name: SPRING_FLYWAY_ENABLED
               Value: !Ref FlywayEnabled
             - Name: DB_HOST
@@ -1554,6 +1568,8 @@ Resources:
           Environment:
             - Name: SPRING_PROFILES_ACTIVE
               Value: prod
+            - Name: TZ
+              Value: Asia/Ho_Chi_Minh
             - Name: SPRING_FLYWAY_ENABLED
               Value: !Ref FlywayEnabled
             - Name: DB_HOST
@@ -1633,6 +1649,8 @@ Resources:
           Environment:
             - Name: SPRING_PROFILES_ACTIVE
               Value: prod
+            - Name: TZ
+              Value: Asia/Ho_Chi_Minh
             - Name: SPRING_FLYWAY_ENABLED
               Value: !Ref FlywayEnabled
             - Name: DB_HOST

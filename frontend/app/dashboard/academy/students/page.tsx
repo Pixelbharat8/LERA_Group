@@ -6,6 +6,7 @@ import { apiFetch } from "../../../../lib/api";
 import ExportMenu from "../../../components/ExportMenu";
 import { useUserCenter, buildCenterFilterUrl } from "../../../hooks/useUserCenter";
 import { usePermissions } from "../../../context/PermissionContext";
+import { localDay } from "../../../../lib/local-time";
 
 interface Student {
   id: string;
@@ -183,7 +184,7 @@ export default function StudentsPage() {
           dateOfBirth: formData.dateOfBirth || null,
           centerId: formData.centerId || null,
           userId: userId || null,
-          enrollmentDate: new Date().toISOString(),
+          enrollmentDate: localDay(),
           status: "ACTIVE"
         })
       });
@@ -350,7 +351,7 @@ export default function StudentsPage() {
             dateOfBirth: row.dateofbirth || row.date_of_birth || row.dob || null,
             centerId: row.centerid || row.center_id || selectedCenter || null,
             userId: userId,
-            enrollmentDate: new Date().toISOString(),
+            enrollmentDate: localDay(),
             status: "ACTIVE"
           })
         });

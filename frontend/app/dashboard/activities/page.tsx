@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { apiFetch } from "../../../lib/api";
 import { exportToCsv, datedFilename } from "../../../lib/export-csv";
+import { localDateTime } from "../../../lib/local-time";
 
 interface Activity {
   id: string;
@@ -37,8 +38,8 @@ export default function ActivitiesPage() {
     try {
       setLoading(true);
       // Real, DB-backed activity log (identity_service). Last 30 days.
-      const end = new Date().toISOString();
-      const start = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+      const end = localDateTime();
+      const start = localDateTime(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000));
       const data = await apiFetch(`/api/activity-logs/date-range?start=${start}&end=${end}`);
       // identity wraps lists in { success, message, data }; also tolerate bare arrays / Page.content.
       const rows = Array.isArray(data) ? data : data?.data ?? data?.content ?? [];

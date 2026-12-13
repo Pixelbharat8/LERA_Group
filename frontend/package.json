@@ -24,9 +24,9 @@
     "mobile:run:android": "cap run android"
   },
   "dependencies": {
-    "@capacitor/android": "6.2.0",
-    "@capacitor/core": "6.2.0",
-    "@capacitor/ios": "6.2.0",
+    "@capacitor/android": "6.2.4",
+    "@capacitor/core": "6.2.4",
+    "@capacitor/ios": "6.2.4",
     "@capacitor/preferences": "6.0.3",
     "@capacitor/push-notifications": "6.0.3",
     "@stomp/stompjs": "^7.0.0",
@@ -36,10 +36,9 @@
     "isomorphic-dompurify": "^3.18.0",
     "js-cookie": "3.0.7",
     "lucide-react": "^0.562.0",
-    "next": "15.5.25",
+    "next": "15.5.29",
     "react": "18.3.1",
     "react-dom": "18.3.1",
-    "shadcn-ui": "0.8.0",
     "tailwindcss": "3.4.17"
   },
   "_comment_overrides": "next 15.5.25 bundles postcss 8.4.31, which carries 4 HIGH advisories (sourceMappingURL path traversal / arbitrary .map disclosure, </style> XSS) fixed in 8.5.23+. npm's only suggested fix is next@16. postcss 8.x is semver-compatible, so we force the nested copy up instead; build and tests verified against it. Drop this once Next ships a patched postcss.",
@@ -48,7 +47,7 @@
   },
   "devDependencies": {
     "@capacitor/assets": "3.0.5",
-    "@capacitor/cli": "6.2.0",
+    "@capacitor/cli": "6.2.4",
     "@playwright/test": "^1.59.1",
     "@resvg/resvg-js": "2.6.2",
     "@testing-library/dom": "^10.4.1",
@@ -62,7 +61,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "10.4.21",
     "eslint": "^8.57.1",
-    "eslint-config-next": "15.5.25",
+    "eslint-config-next": "15.5.29",
     "jsdom": "^29.1.1",
     "postcss": "8.5.28",
     "typescript": "5.7.3",
